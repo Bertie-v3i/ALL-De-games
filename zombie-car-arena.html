@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Zombie Car Arena</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; overflow: hidden; background: #101511; color: #f2f2eb; font: 16px system-ui, sans-serif; }
+    canvas { display: block; }
+    #hud { position: fixed; inset: 0; pointer-events: none; text-shadow: 0 2px 4px #000; }
+    #stats { position: absolute; top: 16px; left: 18px; padding: 12px 16px; border: 1px solid #ffffff35; border-radius: 10px; background: #101611c9; line-height: 1.65; }
+    #health-wrap { width: 210px; height: 12px; margin-top: 5px; overflow: hidden; border: 1px solid #ffffff80; border-radius: 8px; background: #311d1d; }
+    #health-bar { height: 100%; width: 100%; background: linear-gradient(90deg, #ae2925, #e6a239); transition: width .15s; }
+    #garage-button, #garage button { color: white; cursor: pointer; border: 1px solid #ffffff55; border-radius: 8px; background: #263b2c; padding: 10px 14px; font: inherit; }
+    #garage-button { position: absolute; top: 18px; right: 18px; pointer-events: auto; }
+    #garage-button:hover, #garage button:hover { background: #385b40; }
+    #help { position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%); padding: 8px 13px; border-radius: 8px; background: #101611bb; text-align: center; white-space: nowrap; font-size: 14px; }
+    #message { position: absolute; top: 24%; width: 100%; text-align: center; font-size: clamp(24px, 5vw, 48px); font-weight: 800; color: #ffd37b; }
+    #garage { display: none; position: fixed; z-index: 4; top: 50%; left: 50%; width: min(390px, calc(100vw - 32px)); transform: translate(-50%, -50%); padding: 22px; border: 1px solid #ffffff55; border-radius: 14px; background: #131a16f2; box-shadow: 0 16px 70px #000b; }
+    #garage h2 { margin: 0 0 6px; } #garage p { color: #c3cabe; }
+    #garage button { width: 100%; margin-top: 9px; text-align: left; }
+    #garage .close { text-align: center; background: #493232; }
+    #overlay { display: none; position: fixed; z-index: 3; inset: 0; background: #000a; }
+    #crosshair { position: absolute; top: 50%; left: 50%; width: 12px; height: 12px; transform: translate(-50%, -50%); border: 2px solid #ffffffa0; border-radius: 50%; }
+    @media (max-width: 550px) { #help { white-space: normal; width: 90%; } #stats { font-size: 14px; } }
+  </style>
+</head>
+<body>
+  <div id="hud">
+    <div id="stats">
+      <div>Wave: <b id="wave">1</b> &nbsp;|&nbsp; Reves: <b id="money">0</b></div>
+      <div>Car health</div><div id="health-wrap"><div id="health-bar"></div></div>
+      <div>Bombs: <b id="bombs">1</b></div>
+    </div>
+    <button id="garage-button">🔧 Garage upgrades</button>
+    <div id="message"></div><div id="crosshair"></div>
+    <div id="help">Drive: WASD / arrows &nbsp; • &nbsp; Fire: hold Space &nbsp; • &nbsp; Bomb: Q</div>
+  </div>
+  <div id="overlay"></div>
+  <div id="garage">
+    <h2>Garage</h2><p>Spend reves to improve your car.</p>
+    <button id="buy-engine"></button><button id="buy-guns"></button>
+    <button id="buy-armor"></button><button id="buy-bomb"></button>
+    <button class="close" id="close-garage">Back to arena</button>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x89918a);
+    scene.fog = new THREE.Fog(0x89918a, 75, 190);
+    const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 260);
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.15;
+    document.body.appendChild(renderer.domElement);
+
+    scene.add(new THREE.HemisphereLight(0xdce5df, 0x34362b, 2));
+    const sun = new THREE.DirectionalLight(0xffedcf, 3.2);
+    sun.position.set(-25, 45, 18);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.camera.left = -65; sun.shadow.camera.right = 65;
+    sun.shadow.camera.top = 65; sun.shadow.camera.bottom = -65;
+    scene.add(sun);
+
+    const ground = new THREE.Mesh(new THREE.CircleGeometry(85, 100), new THREE.MeshStandardMaterial({ color: 0x55574a, roughness: 0.96 }));
+    ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
+
+    const rng = (a, b) => a + Math.random() * (b - a);
+    for (let i = 0; i < 180; i++) {
+      const r = rng(5, 82), a = rng(0, Math.PI * 2);
+      const patch = new THREE.Mesh(new THREE.CircleGeometry(rng(0.12, 0.6), 7), new THREE.MeshStandardMaterial({ color: Math.random() > 0.5 ? 0x6c6b59 : 0x42473d, roughness: 1 }));
+      patch.rotation.x = -Math.PI / 2; patch.position.set(Math.cos(a) * r, 0.012, Math.sin(a) * r); scene.add(patch);
+    }
+    for (let i = 0; i < 32; i++) {
+      const a = i / 32 * Math.PI * 2;
+      const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(rng(1.2, 2.7), 0), new THREE.MeshStandardMaterial({ color: 0x494a40, roughness: 1 }));
+      rock.position.set(Math.cos(a) * 84, rng(0.5, 1.3), Math.sin(a) * 84); rock.scale.y = 0.7; rock.castShadow = true; rock.receiveShadow = true; scene.add(rock);
+    }
+
+    const mat = (color, roughness = 0.72, metalness = 0) => new THREE.MeshStandardMaterial({ color, roughness, metalness });
+    const car = new THREE.Group(); scene.add(car);
+    const redPaint = mat(0xb51f18, 0.28, 0.45), black = mat(0x171a1b, 0.38, 0.25);
+    const tireMat = mat(0x171716, 0.94), metal = mat(0x777b76, 0.34, 0.8);
+    const glass = new THREE.MeshStandardMaterial({ color: 0x26373a, roughness: 0.2, metalness: 0.3, transparent: true, opacity: 0.9 });
+    function box(parent, size, material, pos) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(...size), material); m.position.set(...pos); m.castShadow = true; m.receiveShadow = true; parent.add(m); return m;
+    }
+    box(car, [2.15, 0.62, 4.2], redPaint, [0, 0.82, 0]);
+    box(car, [1.7, 0.76, 1.8], redPaint, [0, 1.38, -0.22]);
+    box(car, [1.48, 0.58, 1.52], glass, [0, 1.43, -0.23]);
+    box(car, [1.88, 0.16, 0.75], black, [0, 1.09, -1.62]);
+    box(car, [1.78, 0.12, 0.62], black, [0, 0.55, 1.75]);
+    box(car, [1.84, 0.16, 0.28], mat(0xf4eee0, 0.25), [0, 0.9, -2.13]);
+    box(car, [1.7, 0.16, 0.2], mat(0xbf221a), [0, 0.92, 2.12]);
+    for (const x of [-1.12, 1.12]) for (const z of [-1.35, 1.35]) {
+      const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.47, 0.47, 0.32, 20), tireMat);
+      wheel.rotation.z = Math.PI / 2; wheel.position.set(x, 0.48, z); wheel.castShadow = true; car.add(wheel);
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.34, 16), metal);
+      hub.rotation.z = Math.PI / 2; hub.position.copy(wheel.position); car.add(hub);
+    }
+
+    const gunMuzzles = [], gunMat = mat(0x34383a, 0.3, 0.8);
+    for (const x of [-0.86, 0.86]) {
+      const mount = new THREE.Group(); mount.position.set(x, 0.95, -0.15); car.add(mount);
+      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 1.1, 12), gunMat);
+      barrel.rotation.x = Math.PI / 2; barrel.position.z = -0.5; barrel.castShadow = true; mount.add(barrel);
+      const muzzle = new THREE.Object3D(); muzzle.position.set(0, 0, -1.06); mount.add(muzzle); gunMuzzles.push(muzzle);
+    }
+
+    const zombieMaterials = [mat(0x6d8061), mat(0x8c8069), mat(0x4f6250), mat(0x77716b), mat(0x656c55)];
+    const clothingMaterials = [mat(0x393e3a), mat(0x554237), mat(0x323d49), mat(0x4b3434), mat(0x6b624b)];
+    const zombies = [], bullets = [], effects = [], keys = new Set();
+    const state = { wave: 1, money: 0, health: 100, maxHealth: 100, engineLevel: 0, gunLevel: 0, armorLevel: 0, bombCount: 1, damage: 24, speed: 15, fireRate: 0.25, cooldown: 0, spawnQueue: 0, bossPending: false, waveActive: false, bombCooldown: 0, killed: 0 };
+
+    function makeHumanoid(group, scale, skin, clothes, boss = false) {
+      const body = new THREE.Group(); group.add(body);
+      function sphere(radius, material, pos, s = [1, 1, 1]) { const m = new THREE.Mesh(new THREE.SphereGeometry(radius, 12, 10), material); m.position.set(...pos); m.scale.set(...s); m.castShadow = true; m.receiveShadow = true; body.add(m); return m; }
+      sphere(0.48, clothes, [0, 1.28, 0], [0.72, 1.15, 0.5]);
+      sphere(0.29, skin, [0, 2.04, 0], [0.9, 1.04, 0.87]);
+      sphere(0.1, mat(0x251d19), [0.11, 2.1, -0.245], [1, 0.65, 0.4]);
+      for (const side of [-1, 1]) {
+        const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.14, 0.68, 3, 7), skin); arm.position.set(side * 0.55, 1.3, -0.04); arm.rotation.z = side * -0.25; arm.castShadow = true; body.add(arm);
+        const leg = new THREE.Mesh(new THREE.CapsuleGeometry(0.17, 0.62, 3, 7), clothes); leg.position.set(side * 0.22, 0.46, 0.02); leg.castShadow = true; body.add(leg);
+      }
+      if (boss) { const shoulder = new THREE.Mesh(new THREE.SphereGeometry(0.7, 14, 12), mat(0x383c32)); shoulder.position.set(0, 1.45, 0.02); shoulder.scale.set(1.3, 0.8, 0.75); shoulder.castShadow = true; body.add(shoulder); sphere(0.38, skin, [0, 2.16, 0], [1, 1.1, 0.9]); }
+      body.scale.setScalar(scale); return body;
+    }
+
+    function spawnZombie(type = 'walker', boss = false) {
+      const group = new THREE.Group(), a = rng(0, Math.PI * 2), r = rng(33, 65);
+      group.position.set(Math.cos(a) * r, 0, Math.sin(a) * r); scene.add(group);
+      const scale = boss ? 1.75 : type === 'brute' ? 1.32 : type === 'runner' ? 0.86 : 1;
+      const body = makeHumanoid(group, scale, zombieMaterials[Math.floor(Math.random() * zombieMaterials.length)], boss ? mat(0x382c29) : clothingMaterials[Math.floor(Math.random() * clothingMaterials.length)], boss);
+      const maxHp = boss ? 340 + state.wave * 170 : type === 'brute' ? 125 + state.wave * 12 : type === 'runner' ? 42 + state.wave * 5 : 65 + state.wave * 8;
+      zombies.push({ group, body, type: boss ? 'boss' : type, hp: maxHp, maxHp, boss, speed: boss ? 2.3 + state.wave * 0.08 : type === 'runner' ? 6 + state.wave * 0.12 : type === 'brute' ? 1.65 + state.wave * 0.04 : 2.7 + state.wave * 0.07, damage: boss ? 19 + state.wave * 2 : type === 'brute' ? 16 : type === 'runner' ? 7 : 9, range: type === 'runner' ? 2.1 : 2.65, attackCooldown: rng(0.3, 1.2), hitFlash: 0, phase: rng(0, 8) });
+    }
+
+    let messageTimer = 0;
+    function showMessage(text, ms = 1300) { document.getElementById('message').textContent = text; messageTimer = ms / 1000; }
+    function startWave() { state.waveActive = true; state.spawnQueue = 4 + state.wave * 2; state.bossPending = true; state.killed = 0; showMessage(`WAVE ${state.wave}`, 1800); }
+    function nearestZombie(origin) { let best = null, bestD = Infinity; for (const z of zombies) { const d = origin.distanceToSquared(z.group.position); if (d < bestD) { bestD = d; best = z; } } return best; }
+
+    function fireBullet() {
+      if (state.cooldown > 0 || zombies.length === 0) return;
+      const target = nearestZombie(car.position); if (!target) return; state.cooldown = state.fireRate;
+      const muzzle = gunMuzzles[Math.floor(Math.random() * gunMuzzles.length)], origin = new THREE.Vector3(); muzzle.getWorldPosition(origin);
+      const aim = target.group.position.clone(); aim.y += target.boss ? 2.2 : 1.35;
+      const direction = aim.sub(origin).normalize();
+      const bullet = new THREE.Mesh(new THREE.SphereGeometry(0.105, 10, 8), new THREE.MeshBasicMaterial({ color: 0xffd66b })); bullet.position.copy(origin); scene.add(bullet); bullets.push({ mesh: bullet, velocity: direction.multiplyScalar(55), life: 1.4 });
+      const flash = new THREE.PointLight(0xffaa44, 2, 5); flash.position.copy(origin); scene.add(flash); effects.push({ mesh: flash, life: 0.07, light: true });
+    }
+
+    function makeBurst(position, color = 0xff9a42, size = 1) {
+      const mesh = new THREE.Mesh(new THREE.SphereGeometry(size, 12, 10), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.65 })); mesh.position.copy(position); scene.add(mesh); effects.push({ mesh, life: 0.42, burst: true });
+    }
+
+    function useBomb() {
+      if (state.bombCooldown > 0 || state.bombCount <= 0) return;
+      state.bombCount--; state.bombCooldown = 1.5;
+      const center = car.position.clone(); makeBurst(center.clone().add(new THREE.Vector3(0, 1, 0)), 0xffd276, 6);
+      for (const z of [...zombies]) if (z.group.position.distanceTo(center) < 27) damageZombie(z, state.damage * 4.5);
+      showMessage('💥 BOMB!'); updateHud();
+    }
+
+    function damageZombie(z, amount) {
+      if (!zombies.includes(z)) return; z.hp -= amount; z.hitFlash = 0.12;
+      if (z.hp <= 0) {
+        const reward = z.boss ? 250 + state.wave * 70 : z.type === 'brute' ? 24 : z.type === 'runner' ? 16 : 12;
+        state.money += reward; state.killed++; makeBurst(z.group.position.clone().add(new THREE.Vector3(0, 1, 0)), 0x9b443a, z.boss ? 3 : 1); scene.remove(z.group); zombies.splice(zombies.indexOf(z), 1); updateHud();
+      }
+    }
+
+    function updateHud() { document.getElementById('wave').textContent = state.wave; document.getElementById('money').textContent = state.money; document.getElementById('bombs').textContent = state.bombCount; document.getElementById('health-bar').style.width = `${Math.max(0, state.health / state.maxHealth * 100)}%`; }
+    function price(level, base) { return base * (level + 1); }
+    function refreshGarage() {
+      document.getElementById('buy-engine').textContent = `Engine upgrade (level ${state.engineLevel}) — ${price(state.engineLevel, 90)} reves · drive faster`;
+      document.getElementById('buy-guns').textContent = `Gun upgrade (level ${state.gunLevel}) — ${price(state.gunLevel, 110)} reves · more damage, faster fire`;
+      document.getElementById('buy-armor').textContent = `Armor upgrade (level ${state.armorLevel}) — ${price(state.armorLevel, 100)} reves · repair and more health`;
+      document.getElementById('buy-bomb').textContent = 'Buy one bomb — 70 reves';
+    }
+    function buyUpgrade(kind) {
+      const level = state[`${kind}Level`] || 0, base = { engine: 90, guns: 110, armor: 100 }[kind], cost = price(level, base);
+      if (state.money < cost) { showMessage('Not enough reves'); return; } state.money -= cost;
+      if (kind === 'engine') { state.engineLevel++; state.speed += 2.5; }
+      else if (kind === 'guns') { state.gunLevel++; state.damage += 12; state.fireRate = Math.max(0.09, state.fireRate * 0.84); }
+      else { state.armorLevel++; state.maxHealth += 25; state.health = Math.min(state.maxHealth, state.health + 45); }
+      updateHud(); refreshGarage();
+    }
+
+    document.getElementById('garage-button').onclick = () => { refreshGarage(); document.getElementById('overlay').style.display = 'block'; document.getElementById('garage').style.display = 'block'; };
+    document.getElementById('close-garage').onclick = () => { document.getElementById('overlay').style.display = 'none'; document.getElementById('garage').style.display = 'none'; };
+    document.getElementById('buy-engine').onclick = () => buyUpgrade('engine');
+    document.getElementById('buy-guns').onclick = () => buyUpgrade('guns');
+    document.getElementById('buy-armor').onclick = () => buyUpgrade('armor');
+    document.getElementById('buy-bomb').onclick = () => { if (state.money < 70) { showMessage('Not enough reves'); return; } state.money -= 70; state.bombCount++; updateHud(); refreshGarage(); };
+
+    addEventListener('keydown', e => { const key = e.key.toLowerCase(); keys.add(key); if ([' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(key)) e.preventChild(); if (key === 'q' && !e.repeat) useBomb(); });
+    addEventListener('keyup', e => keys.delete(e.key.toLowerCase())); addEventListener('blur', () => keys.clear());
+
+    const clock = new THREE.Clock(); let spawnTimer = 0, wavePause = 0;
+    function update(dt) {
+      state.cooldown = Math.max(0, state.cooldown - dt); state.bombCooldown = Math.max(0, state.bombCooldown - dt);
+      if (messageTimer > 0) { messageTimer -= dt; if (messageTimer <= 0) document.getElementById('message').textContent = ''; }
+      const forward = keys.has('w') || keys.has('arrowup'), backward = keys.has('s') || keys.has('arrowdown');
+      const left = keys.has('a') || keys.has('arrowleft'), right = keys.has('d') || keys.has('arrowright');
+      const steering = (left ? 1 : 0) - (right ? 1 : 0), throttle = (forward ? 1 : 0) - (backward ? 1 : 0);
+      if (throttle !== 0) { car.rotation.y += steering * dt * 1.85 * Math.sign(throttle); const direction = new THREE.Vector3(0, 0, -1).applyQuaternion(car.quaternion); car.position.addScaledVector(direction, throttle * state.speed * dt); }
+      else if (steering !== 0) car.rotation.y += steering * dt * 0.9;
+      const distanceFromCenter = Math.hypot(car.position.x, car.position.z); if (distanceFromCenter > 79) { car.position.x *= 79 / distanceFromCenter; car.position.z *= 79 / distanceFromCenter; }
+      if (keys.has(' ')) fireBullet();
+
+      spawnTimer -= dt;
+      if (state.waveActive && state.spawnQueue > 0 && spawnTimer <= 0) { const roll = Math.random(); spawnZombie(roll < 0.22 ? 'runner' : roll < 0.42 ? 'brute' : 'walker'); state.spawnQueue--; spawnTimer = Math.max(0.38, 1.25 - state.wave * 0.045); }
+      if (state.waveActive && state.spawnQueue === 0 && zombies.length === 0 && state.bossPending) { spawnZombie('boss', true); state.bossPending = false; showMessage(`WAVE ${state.wave} BOSS!`, 2000); }
+      if (state.waveActive && state.spawnQueue === 0 && !state.bossPending && zombies.length === 0) { state.waveActive = false; wavePause = 3; state.money += 45 + state.wave * 10; showMessage(`WAVE ${state.wave} CLEARED · BONUS REVES!`, 2400); updateHud(); }
+      if (!state.waveActive && wavePause > 0) { wavePause -= dt; if (wavePause <= 0) { state.wave++; startWave(); } }
+
+      for (const z of [...zombies]) {
+        const toCar = car.position.clone().sub(z.group.position), distance = toCar.length();
+        if (distance > z.range) { toCar.normalize(); z.group.position.addScaledVector(toCar, z.speed * dt); z.group.rotation.y = Math.atan2(toCar.x, toCar.z); }
+        else { z.attackCooldown -= dt; if (z.attackCooldown <= 0) { z.attackCooldown = z.boss ? 0.8 : z.type === 'runner' ? 0.75 : 1.15; state.health -= Math.max(1, z.damage * (1 - state.armorLevel * 0.08)); makeBurst(car.position.clone().add(new THREE.Vector3(0, 0.8, 0)), 0xaa3028, 0.5); updateHud(); if (state.health <= 0) { state.health = state.maxHealth; state.money = Math.max(0, state.money - 50); for (const enemy of zombies) scene.remove(enemy.group); zombies.length = 0; state.spawnQueue = 0; state.bossPending = false; state.waveActive = false; wavePause = 3; showMessage('CAR WRECKED! Repaired · 50 reves lost', 2600); updateHud(); break; } } }
+        z.phase += dt * (z.type === 'runner' ? 10 : 6); z.body.position.y = Math.abs(Math.sin(z.phase)) * 0.07;
+        z.body.traverse(o => { if (o.isMesh && o.material.emissive) o.material.emissive.setHex(z.hitFlash > 0 ? 0x552018 : 0x000000); });
+        if (z.hitFlash > 0) z.hitFlash -= dt;
+      }
+
+      for (let i = bullets.length - 1; i >= 0; i--) {
+        const b = bullets[i]; b.mesh.position.addScaledVector(b.velocity, dt); b.life -= dt; let hit = null;
+        for (const z of zombies) { const aimPoint = z.group.position.clone().add(new THREE.Vector3(0, z.boss ? 1.7 : 1.25, 0)); if (b.mesh.position.distanceTo(aimPoint) < (z.boss ? 1.6 : 1)) { hit = z; break; } }
+        if (hit) { damageZombie(hit, state.damage); scene.remove(b.mesh); bullets.splice(i, 1); }
+        else if (b.life <= 0) { scene.remove(b.mesh); bullets.splice(i, 1); }
+      }
+
+      for (let i = effects.length - 1; i >= 0; i--) {
+        const e = effects[i]; e.life -= dt;
+        if (e.burst) { e.mesh.scale.multiplyScalar(1 + dt * 4); e.mesh.material.opacity = Math.max(0, e.life * 1.5); }
+        if (e.life <= 0) { scene.remove(e.mesh); effects.splice(i, 1); }
+      }
+
+      const cameraOffset = new THREE.Vector3(0, 7.3, 13.5).applyQuaternion(car.quaternion);
+      camera.position.copy(car.position).add(cameraOffset); camera.lookAt(car.position.clone().add(new THREE.Vector3(0, 1.1, 0)));
+    }
+
+    function animate() { requestAnimationFrame(animate); const dt = Math.min(clock.getDelta(), 0.04); update(dt); renderer.render(scene, camera); }
+    addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+    updateHud(); startWave(); animate();
+  </script>
+</body>
+</html>
