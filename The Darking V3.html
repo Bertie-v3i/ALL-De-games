@@ -1,0 +1,806 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Darkening — V3</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#020710;color:#eff;font-family:monospace}
+canvas{display:block}
+.screen{position:fixed;inset:0;z-index:30;display:flex;align-items:center;justify-content:center;text-align:center;background:radial-gradient(circle,#174f64,#07121f 55%,#02050a)}
+.card h1{font-size:clamp(38px,8vw,76px);letter-spacing:8px;margin:0;text-shadow:0 0 38px #79eaff}
+.card p{letter-spacing:3px;color:#cbeaf0}
+button{padding:14px 38px;border:2px solid #91dfe9;background:#102632;color:#fff;font-size:18px;letter-spacing:3px;cursor:pointer;box-shadow:0 0 24px #49cce755}
+button:hover{background:#1d4e5c}
+#hud{position:fixed;inset:16px 16px auto;z-index:10;pointer-events:none}
+.bar{width:260px;max-width:60vw;height:18px;border:2px solid #b0edf3;background:#08131b;margin:5px 0}
+.fill{height:100%;width:100%;background:#67daf1;box-shadow:0 0 12px #67daf1;transition:width .15s}
+#health{background:linear-gradient(90deg,#3988c2,#9beaff)}
+#stamina{background:linear-gradient(90deg,#33c6a5,#b0ffe7)}
+#healthText,#staminaText{font-size:13px;margin-left:7px}
+#score{position:absolute;right:5px;top:3px;font-size:22px;text-shadow:0 2px 4px #000}
+#objective{position:absolute;top:65px;left:2px;color:#d7fbff;font-size:12px;text-shadow:0 2px 4px #000}
+#mapWrap{position:fixed;right:16px;top:60px;z-index:10;width:154px;height:154px;border:2px solid #7dddeb;background:#06121ddd;box-shadow:0 0 18px #42c8d455;pointer-events:none}
+#map{width:100%;height:100%}
+#mapLabel{position:absolute;right:0;top:-20px;font-size:11px;letter-spacing:2px;color:#c7f7ff;text-shadow:0 2px 4px #000}
+#crosshair{position:fixed;left:50%;top:50%;z-index:10;width:16px;height:16px;margin:-8px;border:1px solid #eaffff;border-radius:50%;box-shadow:0 0 8px #8df4ff;pointer-events:none}
+#crosshair:before,#crosshair:after{content:"";position:absolute;background:#eaffff}
+#crosshair:before{width:24px;height:1px;left:-5px;top:7px}
+#crosshair:after{width:1px;height:24px;left:7px;top:-5px}
+#bossName{position:fixed;bottom:34px;left:50%;transform:translateX(-50%);width:360px;max-width:80vw;text-align:center;z-index:10;display:none;text-shadow:0 2px 4px #000}
+#bossName .bar{width:100%;border-color:#e4b7f4}
+#bossHealth{background:linear-gradient(90deg,#823bb2,#f0a8ff);box-shadow:0 0 12px #d776ff}
+#hint{position:fixed;bottom:14px;left:50%;transform:translateX(-50%);z-index:10;color:#d7fbff;font-size:12px;text-shadow:0 2px 4px #000;white-space:nowrap}
+#inventory{position:fixed;inset:0;z-index:20;display:flex;align-items:center;justify-content:center;background:#020a12d9;backdrop-filter:blur(8px)}
+.inventory-card{width:min(560px,92vw);padding:24px;background:linear-gradient(145deg,#153644,#091820);border:2px solid #86c6d1;box-shadow:0 20px 80px #000}
+.inventory-card h2{margin:0 0 8px;letter-spacing:5px}
+.item{display:flex;justify-content:space-between;padding:13px 10px;margin:8px 0;background:#ffffff0b;border:1px solid #ffffff20}
+.item strong{color:#a7eff7}
+.hide{display:none!important}
+#bossFlash{position:fixed;inset:0;z-index:25;pointer-events:none;opacity:0;background:radial-gradient(circle,transparent 5%,#5ccfff22 45%,#020711 100%)}
+#bossFlash.active{animation:flash 1.8s ease-out}
+#damageVignette{position:fixed;inset:0;z-index:9;pointer-events:none;opacity:0;background:radial-gradient(ellipse,transparent 45%,#bb173c99 100%);transition:opacity .2s}
+#toast{position:fixed;left:50%;top:18%;transform:translateX(-50%);z-index:15;padding:10px 18px;background:#06151ddd;border:1px solid #81ddeb;color:#d9fbff;letter-spacing:2px;opacity:0;transition:opacity .3s;pointer-events:none;text-align:center}
+@keyframes flash{0%{opacity:0}15%{opacity:1}55%{opacity:.7}100%{opacity:0}}
+@media(max-width:600px){
+#hint{font-size:10px;max-width:96vw;white-space:normal;text-align:center}
+#mapWrap{width:112px;height:112px;right:9px;top:56px}
+#objective{top:62px;max-width:55vw;font-size:10px}
+.card p{font-size:12px}
+}
+</style>
+</head>
+<body>
+<div id="menu" class="screen"><div class="card">
+<h1>THE DARKING</h1><p>THE RUINED ROAD IS OPEN. FIND THE HOLLOW KING.</p>
+<button id="start">ENTER THE VOID</button>
+</div></div>
+
+<div id="gameOver" class="screen hide"><div class="card">
+<h1 id="endTitle">DARKNESS WINS</h1><p id="endSub">The road is not finished with you.</p>
+<button onclick="location.reload()">RISE AGAIN</button>
+</div></div>
+
+<div id="hud" class="hide">
+<div class="bar"><div id="health" class="fill"></div></div><span id="healthText">4000 / 4000</span>
+<div class="bar"><div id="stamina" class="fill"></div></div><span id="staminaText">STAMINA 100%</span>
+<div id="score">SOULS 0</div>
+<div id="objective">OBJECTIVE: Follow the ruined road north</div>
+</div>
+<div id="mapWrap" class="hide"><div id="mapLabel">RUIN MAP</div><canvas id="map" width="154" height="154"></canvas></div>
+<div id="crosshair" class="hide"></div>
+<div id="hint" class="hide">WASD MOVE • SHIFT SPRINT • SPACE DODGE • MOUSE LOOK • CLICK ATTACK • I INVENTORY</div>
+<div id="toast"></div>
+
+<div id="inventory" class="hide"><div class="inventory-card">
+<h2>INVENTORY</h2><p>Press <strong>I</strong> or <strong>ESC</strong> to close.</p>
+<div class="item"><span>⚔ Icebound Rebelnet Sword</span><strong>EQUIPPED</strong></div>
+<div class="item"><span>🛡 Darkplate Armor</span><strong>EQUIPPED</strong></div>
+<div class="item"><span>✦ Soul Shards</span><strong id="inventorySouls">0</strong></div>
+<div class="item"><span>♥ Health</span><strong id="inventoryHealth">4000 / 4000</strong></div>
+</div></div>
+
+<div id="bossName"><b>VORATH, THE HOLLOW KING</b><div class="bar"><div id="bossHealth" class="fill"></div></div></div>
+<div id="bossFlash"></div><div id="damageVignette"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+<script>
+const $=s=>document.querySelector(s);
+const MAX_HEALTH=4000,PLAYER_RADIUS=.65;
+const ARENA_CENTER=new THREE.Vector3(0,0,-55);
+let scene,camera,renderer,clock,player,hero,sword;
+let active=false,inventoryOpen=false,arenaActive=false,bossDefeated=false,bossStarted=false;
+let health=MAX_HEALTH,score=0,spawnTimer=1,attackCooldown=0,swordSwing=0;
+let stamina=100,dodgeTimer=0,invulnerable=0,damageFlash=0,shake=0,hazardCooldown=0;
+let boss=null,enemies=[],keys={},aim={yaw:0,pitch:0};
+let arenaFloor=null,arenaRing=null,velocity=new THREE.Vector3(),toastTimer=0;
+const obstacles=[],effects=[],pickups=[],hazards=[],mapFeatures=[];
+const mapCanvas=$('#map'),mapCtx=mapCanvas.getContext('2d');
+
+$('#start').onclick=start;
+
+addEventListener('keydown',e=>{
+  keys[e.code]=true;
+  if(['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code))e.preventDefault();
+  if(e.code==='KeyI'&&active)toggleInventory();
+  if(e.code==='Escape'&&inventoryOpen)toggleInventory(false);
+  if(e.code==='Space'&&active&&!inventoryOpen)dodge();
+});
+addEventListener('keyup',e=>keys[e.code]=false);
+addEventListener('blur',()=>keys={});
+addEventListener('mousemove',e=>{
+  if(!active||inventoryOpen||document.pointerLockElement!==renderer?.domElement)return;
+  aim.yaw-=e.movementX*.0022;
+  aim.pitch=THREE.MathUtils.clamp(aim.pitch-e.movementY*.0015,-.35,.55);
+});
+addEventListener('mousedown',e=>{
+  if(e.button===0&&active&&!inventoryOpen)swingSword();
+});
+
+function material(color,emissive=0x000000,metal=.1,rough=.7){
+  return new THREE.MeshStandardMaterial({color,emissive,emissiveIntensity:emissive?1:.1,roughness:rough,metalness:metal});
+}
+function mesh(geometry,mat,x,y,z,cast=true){
+  const m=new THREE.Mesh(geometry,mat);
+  m.position.set(x,y,z);m.castShadow=cast;m.receiveShadow=true;scene.add(m);
+  return m;
+}
+function addObstacle(x,z,r){obstacles.push({x,z,r});}
+function toast(text){
+  const el=$('#toast');el.textContent=text;el.style.opacity='1';toastTimer=2.2;
+}
+
+function start(){
+  $('#menu').classList.add('hide');
+  ['#hud','#crosshair','#hint','#mapWrap'].forEach(s=>$(s).classList.remove('hide'));
+
+  scene=new THREE.Scene();
+  scene.background=new THREE.Color(0x071923);
+  scene.fog=new THREE.FogExp2(0x071923,.008);
+  camera=new THREE.PerspectiveCamera(68,innerWidth/innerHeight,.1,450);
+  clock=new THREE.Clock();
+  renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'});
+  renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+  renderer.setSize(innerWidth,innerHeight);
+  renderer.outputColorSpace=THREE.SRGBColorSpace;
+  renderer.toneMapping=THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure=1.2;
+  renderer.shadowMap.enabled=true;
+  renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+  document.body.appendChild(renderer.domElement);
+  renderer.domElement.addEventListener('click',()=>{
+    if(active&&!inventoryOpen)renderer.domElement.requestPointerLock?.();
+  });
+
+  scene.add(new THREE.HemisphereLight(0x9beaff,0x101525,1.35));
+  const moon=new THREE.DirectionalLight(0xc5efff,2.4);
+  moon.position.set(-35,65,28);moon.castShadow=true;
+  moon.shadow.mapSize.set(2048,2048);
+  Object.assign(moon.shadow.camera,{left:-80,right:80,top:80,bottom:-80});
+  moon.shadow.bias=-.00035;scene.add(moon);
+  const fillLight=new THREE.PointLight(0x1d9cb8,38,90,2);
+  fillLight.position.set(12,10,-10);scene.add(fillLight);
+
+  createWorld();
+  addAtmosphere();
+  player=new THREE.Group();player.position.set(0,0,20);scene.add(player);
+  hero=makeHero();player.add(hero);
+  active=true;updateHUD();drawMap();
+  renderer.domElement.requestPointerLock?.();
+  animate();
+}
+
+function createWorld(){
+  const ground=new THREE.Mesh(
+    new THREE.PlaneGeometry(180,180,90,90),
+    new THREE.MeshStandardMaterial({color:0x285a62,emissive:0x06161c,emissiveIntensity:.3,roughness:.78,metalness:.06})
+  );
+  ground.rotation.x=-Math.PI/2;
+  const pos=ground.geometry.attributes.position;
+  for(let i=0;i<pos.count;i++){
+    const x=pos.getX(i),z=pos.getY(i);
+    pos.setZ(i,Math.sin(x*.12)*.28+Math.cos(z*.13)*.24+Math.sin((x+z)*.07)*.12);
+  }
+  ground.geometry.computeVertexNormals();ground.receiveShadow=true;scene.add(ground);
+
+  const grid=new THREE.GridHelper(180,60,0x267481,0x16333d);
+  grid.position.y=.018;grid.material.transparent=true;grid.material.opacity=.09;scene.add(grid);
+
+  const roadMat=new THREE.MeshStandardMaterial({color:0x263e43,roughness:1});
+  function road(x,z,w,l,rot=0){
+    const r=mesh(new THREE.PlaneGeometry(w,l),roadMat,x,.035,z,false);
+    r.rotation.x=-Math.PI/2;r.rotation.z=rot;
+  }
+  road(0,-18,14,78);
+  road(-19,-24,8,36,-.62);
+  road(20,-22,8,35,.58);
+  road(0,-55,36,35);
+
+  buildGate();
+  buildShrine(-27,-27,0x53d9e8,'west');
+  buildShrine(28,-25,0xb374e8,'east');
+  buildAqueduct();
+  buildRuins();
+  buildDeadForest();
+  buildArena();
+  buildHazards();
+  placePickups();
+  buildBoundary();
+}
+
+function buildGate(){
+  const stone=material(0x253c45,0x071218,.2,.9),glow=material(0x2a8793,0x1b8495,.3,.45);
+  for(const x of [-7,7]){
+    const pillar=mesh(new THREE.BoxGeometry(2.2,12,2.4),stone,x,6,-18);
+    pillar.rotation.z=x<0?-.04:.04;
+    mesh(new THREE.BoxGeometry(2.8,.7,2.8),glow,x,12,-18);
+    addObstacle(x,-18,1.65);
+  }
+  mesh(new THREE.BoxGeometry(14,2,2.5),stone,0,12,-18);
+  const arch=mesh(new THREE.TorusGeometry(5.5,.28,8,32,Math.PI),glow,0,8,-17.2);
+  arch.rotation.z=Math.PI;
+  mapFeatures.push({x:0,z:-18,color:'#5de7f4'});
+}
+
+function buildShrine(x,z,color,side){
+  const stone=material(0x243b45,0x08151b,.3,.8);
+  const glow=material(color,color,.4,.35);
+  for(let i=0;i<4;i++){
+    const a=i*Math.PI/2;
+    const px=x+Math.cos(a)*4,pz=z+Math.sin(a)*4;
+    mesh(new THREE.CylinderGeometry(.35,.6,5,7),stone,px,2.5,pz);
+    addObstacle(px,pz,.9);
+  }
+  mesh(new THREE.CylinderGeometry(2.2,2.6,.6,8),stone,x,.3,z);
+  const crystal=mesh(new THREE.OctahedronGeometry(1.25),glow,x,2.1,z);
+  crystal.userData.float=true;
+  const light=new THREE.PointLight(color,18,18,2);
+  light.position.set(x,3,z);scene.add(light);
+  mapFeatures.push({x,z,color:'#c58cff'});
+  signpost(x,z+6,side==='west'?'FROST SHRINE':'DROWNED SHRINE');
+}
+
+function signpost(x,z,label){
+  mesh(new THREE.CylinderGeometry(.12,.16,2.5,6),material(0x443d32),x,1.25,z);
+  mesh(new THREE.BoxGeometry(3,.8,.18),material(0x263d43),x,2.1,z);
+  const canvas=document.createElement('canvas');canvas.width=512;canvas.height=128;
+  const ctx=canvas.getContext('2d');
+  ctx.fillStyle='#15313a';ctx.fillRect(0,0,512,128);
+  ctx.strokeStyle='#8de4ed';ctx.lineWidth=7;ctx.strokeRect(5,5,502,118);
+  ctx.fillStyle='#d9fbff';ctx.font='bold 34px monospace';ctx.textAlign='center';
+  ctx.fillText(label,256,80);
+  const tex=new THREE.CanvasTexture(canvas);
+  mesh(new THREE.PlaneGeometry(2.8,.7),new THREE.MeshBasicMaterial({map:tex,transparent:true}),x,2.1,z+.105,false);
+}
+
+function buildAqueduct(){
+  const stone=material(0x344c50,0x081619,.2,.9),water=material(0x135875,0x086487,.5,.28);
+  for(let i=0;i<6;i++){
+    const x=30+i*5,z=-5-i*8;
+    mesh(new THREE.BoxGeometry(1.1,10,1.2),stone,x,5,z);
+    mesh(new THREE.BoxGeometry(1.1,10,1.2),stone,x+5,5,z);
+    mesh(new THREE.BoxGeometry(6,1,1.2),stone,x+2.5,10,z);
+    if(i<5)mesh(new THREE.BoxGeometry(4.5,.16,.65),water,x+2.5,9.3,z-4);
+    addObstacle(x,z,.8);addObstacle(x+5,z,.8);
+  }
+  mapFeatures.push({x:39,z:-26,color:'#39bbef'});
+  signpost(38,-42,'OLD AQUEDUCT');
+}
+
+function buildRuins(){
+  const stone=material(0x273c43,0x050e12,.18,.95),trim=material(0x42545a,0x081318,.25,.85);
+  const buildings=[[-22,2,9,10],[-34,-7,8,12],[23,4,10,9],[35,9,8,12],[-12,-41,8,10],[14,-39,9,8],[-44,-38,9,13],[46,-43,10,8],[-48,20,10,9],[48,25,11,10]];
+  for(const [x,z,w,d] of buildings){
+    const h=4+Math.random()*3;
+    mesh(new THREE.BoxGeometry(w,h,d),stone,x,h/2,z);
+    mesh(new THREE.BoxGeometry(w+.5,.35,d+.5),trim,x,h,z);
+    mesh(new THREE.BoxGeometry(w*.28,h*.58,.15),material(0x07151a),x,h*.34,z+d/2+.08,false);
+    addObstacle(x,z,Math.max(w,d)*.58);
+    for(let i=0;i<3;i++){
+      const bx=x+(Math.random()-.5)*w*1.6,bz=z+(Math.random()-.5)*d*1.6;
+      const block=mesh(new THREE.BoxGeometry(1.4+Math.random()*1.5,1+Math.random()*2,1.5),stone,bx,.6,bz);
+      block.rotation.y=Math.random()*2;
+      addObstacle(bx,bz,1.5);
+    }
+  }
+  for(let i=0;i<16;i++){
+    const x=(Math.random()-.5)*105,z=-8-Math.random()*48;
+    if(Math.abs(x)<10)continue;
+    const h=2+Math.random()*4,r=.6+Math.random()*1.2;
+    mesh(new THREE.CylinderGeometry(r*.55,r,h,6),stone,x,h/2,z);
+    addObstacle(x,z,r);
+  }
+}
+
+function buildDeadForest(){
+  const bark=material(0x302d2a,0x080808,.05,1);
+  for(const [x,z] of [[-54,5],[-48,-6],[-57,-20],[-52,-52],[55,4],[51,-8],[57,-24],[52,-54],[-5,42],[8,48]]){
+    const trunk=mesh(new THREE.CylinderGeometry(.22,.55,6,6),bark,x,3,z);
+    trunk.rotation.z=(Math.random()-.5)*.24;
+    for(let i=0;i<3;i++){
+      const branch=mesh(new THREE.CylinderGeometry(.08,.2,3,5),bark,x+(Math.random()-.5)*2,4+i*.4,z);
+      branch.rotation.z=(Math.random()-.5)*1.5;
+    }
+    addObstacle(x,z,1.1);
+  }
+}
+
+function buildArena(){
+  const floorMat=new THREE.MeshStandardMaterial({color:0x163d4b,emissive:0x092532,emissiveIntensity:.7,roughness:.55,metalness:.25});
+  arenaFloor=mesh(new THREE.CylinderGeometry(24,25,.8,64),floorMat,0,-.4,-55,false);
+  arenaFloor.receiveShadow=true;
+  arenaRing=mesh(new THREE.TorusGeometry(22,.2,12,96),new THREE.MeshBasicMaterial({color:0x75efff}),0,.15,-55,false);
+  arenaRing.rotation.x=Math.PI/2;
+  const stone=material(0x204653,0x092332,.3,.7);
+  for(let i=0;i<16;i++){
+    const a=i/16*Math.PI*2,h=5+Math.random()*6;
+    const x=Math.cos(a)*25,z=-55+Math.sin(a)*25;
+    mesh(new THREE.CylinderGeometry(.35,.8,h,7),stone,x,h/2,z);
+    addObstacle(x,z,1);
+  }
+  mapFeatures.push({x:0,z:-55,color:'#ff66ed'});
+}
+
+function buildHazards(){
+  const mat=new THREE.MeshBasicMaterial({color:0x6a164e,transparent:true,opacity:.76});
+  for(const [x,z,r] of [[-15,-12,2.4],[15,-37,2.8],[-38,-15,2],[36,-52,3]]){
+    const pool=mesh(new THREE.CircleGeometry(r,24),mat,x,.06,z,false);
+    pool.rotation.x=-Math.PI/2;
+    const rim=mesh(new THREE.TorusGeometry(r,.12,6,32),new THREE.MeshBasicMaterial({color:0xe746a4}),x,.12,z,false);
+    rim.rotation.x=Math.PI/2;
+    hazards.push({x,z,r,damageTimer:0});
+  }
+}
+
+function buildBoundary(){
+  const wall=material(0x152a32,0x061015,.1,1);
+  for(const [x,z,w,d] of [[0,-82,170,2],[0,82,170,2],[-82,0,2,165],[82,0,2,165]]){
+    mesh(new THREE.BoxGeometry(w,12,d),wall,x,6,z);
+  }
+}
+
+function placePickups(){
+  const locations=[[0,7],[0,-4],[-14,-18],[14,-18],[-27,-27],[28,-25],[-33,-48],[33,-48],[-4,-48],[5,-68],[0,-37]];
+  locations.forEach(([x,z],i)=>createPickup(x,z,i%4===0?'health':'soul'));
+}
+
+function createPickup(x,z,type){
+  const color=type==='health'?0x74ffb2:0x65eaff;
+  const group=new THREE.Group();group.position.set(x,.8,z);scene.add(group);
+  group.add(new THREE.Mesh(new THREE.OctahedronGeometry(.42),new THREE.MeshBasicMaterial({color})));
+  const ring=new THREE.Mesh(new THREE.TorusGeometry(.68,.045,6,24),new THREE.MeshBasicMaterial({color,transparent:true,opacity:.8}));
+  ring.rotation.x=Math.PI/2;group.add(ring);
+  group.add(new THREE.PointLight(color,4,5,2));
+  pickups.push({group,type,baseY:.8,alive:true});
+}
+
+function addAtmosphere(){
+  const count=600,positions=new Float32Array(count*3),colors=new Float32Array(count*3);
+  for(let i=0;i<count;i++){
+    positions[i*3]=(Math.random()-.5)*170;
+    positions[i*3+1]=Math.random()*18;
+    positions[i*3+2]=(Math.random()-.5)*170;
+    const c=new THREE.Color().setHSL(.49+Math.random()*.1,.65,.5+Math.random()*.25);
+    colors.set([c.r,c.g,c.b],i*3);
+  }
+  const geo=new THREE.BufferGeometry();
+  geo.setAttribute('position',new THREE.BufferAttribute(positions,3));
+  geo.setAttribute('color',new THREE.BufferAttribute(colors,3));
+  const dust=new THREE.Points(geo,new THREE.PointsMaterial({size:.12,vertexColors:true,transparent:true,opacity:.56,depthWrite:false}));
+  dust.userData.drift=true;scene.add(dust);
+}
+
+function makeHero(){
+  const g=new THREE.Group(),armor=material(0x2c7186,0x061820,.25,.62),dark=material(0x102637,0x02070b,.35,.65);
+  const silver=material(0xa6f5ff,0x2c9eac,.8,.25);
+  const torso=new THREE.Mesh(new THREE.BoxGeometry(.8,1,.5),armor);torso.position.y=1.3;g.add(torso);
+  const chest=new THREE.Mesh(new THREE.BoxGeometry(.58,.36,.54),dark);chest.position.set(0,1.48,.03);g.add(chest);
+  const head=new THREE.Mesh(new THREE.SphereGeometry(.32,18,14),material(0x5b9aa3));head.position.y=2.08;g.add(head);
+  const helm=new THREE.Mesh(new THREE.SphereGeometry(.35,18,12),dark);helm.scale.set(1,.55,1);helm.position.y=2.32;g.add(helm);
+  for(const side of [-1,1]){
+    const arm=new THREE.Group();arm.position.set(side*.55,1.72,0);
+    const limb=new THREE.Mesh(new THREE.CapsuleGeometry(.12,.5,6,10),armor);limb.position.y=-.39;arm.add(limb);
+    const shoulder=new THREE.Mesh(new THREE.SphereGeometry(.19,12,8),silver);shoulder.position.y=.03;arm.add(shoulder);g.add(arm);
+    if(side<0)g.leftArm=arm;else g.rightArm=arm;
+    const leg=new THREE.Group();leg.position.set(side*.2,.82,0);
+    const legMesh=new THREE.Mesh(new THREE.CapsuleGeometry(.14,.55,6,10),dark);legMesh.position.y=-.375;leg.add(legMesh);g.add(leg);
+    if(side<0)g.leftLeg=leg;else g.rightLeg=leg;
+  }
+  const cape=new THREE.Mesh(new THREE.PlaneGeometry(.84,1.12),material(0x69cad7,0x1a5360,.22,.5));
+  cape.position.set(0,1.25,-.31);g.add(cape);
+  sword=new THREE.Group();
+  const blade=new THREE.Mesh(new THREE.BoxGeometry(.12,1.15,.09),material(0xd7ffff,0x69efff,.9,.12));
+  blade.position.y=.62;sword.add(blade);
+  const glow=new THREE.Mesh(new THREE.BoxGeometry(.26,1.16,.17),new THREE.MeshBasicMaterial({color:0x75efff,transparent:true,opacity:.2,blending:THREE.AdditiveBlending,depthWrite:false}));
+  glow.position.copy(blade.position);sword.add(glow);
+  const guard=new THREE.Mesh(new THREE.BoxGeometry(.48,.1,.15),silver);guard.position.y=.05;sword.add(guard);
+  const grip=new THREE.Mesh(new THREE.CylinderGeometry(.07,.08,.4,8),material(0x291a13));grip.position.y=-.18;sword.add(grip);
+  g.rightArm.add(sword);sword.position.set(.04,-.78,.18);sword.rotation.set(-.15,.05,.08);
+  g.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;}});
+  return g;
+}
+
+function makeSoldier(){
+  const g=new THREE.Group(),armor=material(0x18364a,0x091925,.28,.55),trim=material(0x4ca9b9,0x15576a,.65,.35);
+  const torso=new THREE.Mesh(new THREE.BoxGeometry(.9,1.2,.58),armor);torso.position.y=1.35;g.add(torso);
+  const head=new THREE.Mesh(new THREE.BoxGeometry(.58,.48,.55),armor);head.position.y=2.2;g.add(head);
+  const eyes=new THREE.Mesh(new THREE.BoxGeometry(.3,.08,.06),new THREE.MeshBasicMaterial({color:0x91f6ff}));
+  eyes.position.set(0,2.22,.3);g.add(eyes);
+  for(const side of [-1,1]){
+    const leg=new THREE.Mesh(new THREE.CapsuleGeometry(.13,.55,5,8),armor);leg.position.set(side*.23,.55,0);g.add(leg);
+    const arm=new THREE.Mesh(new THREE.CapsuleGeometry(.13,.65,5,8),armor);arm.position.set(side*.6,1.45,0);g.add(arm);
+    const spike=new THREE.Mesh(new THREE.ConeGeometry(.12,.45,6),trim);
+    spike.position.set(side*.46,1.88,0);spike.rotation.z=side*-.3;g.add(spike);
+  }
+  g.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;}});
+  return g;
+}
+
+/* V3 boss design: crown, horns, layered armor, claws, cape, and a glowing core. */
+function makeBoss(){
+  const g=new THREE.Group();
+  const armor=material(0x11182b,0x170b2a,.7,.3);
+  const darkArmor=material(0x050812,0x02030a,.8,.24);
+  const purple=material(0x8d3bb2,0x661d8c,.65,.25);
+  const silver=material(0xd7b5ff,0x743c9b,.85,.2);
+  const eyeGlow=new THREE.MeshBasicMaterial({color:0xff8cff});
+
+  const body=new THREE.Mesh(new THREE.CapsuleGeometry(.86,1.5,8,16),armor);
+  body.position.y=3.15;body.scale.set(1.15,1,.78);g.add(body);
+
+  const chest=new THREE.Mesh(new THREE.BoxGeometry(1.65,1.25,.2),darkArmor);
+  chest.position.set(0,3.35,.67);g.add(chest);
+  const chestTrim=new THREE.Mesh(new THREE.BoxGeometry(1.35,.12,.08),silver);
+  chestTrim.position.set(0,3.88,.8);g.add(chestTrim);
+
+  const coreRing=new THREE.Mesh(new THREE.TorusGeometry(.57,.09,10,32),silver);
+  coreRing.position.set(0,3.35,.83);g.add(coreRing);
+  const core=new THREE.Mesh(new THREE.IcosahedronGeometry(.43,2),new THREE.MeshBasicMaterial({color:0xff43f5}));
+  core.position.set(0,3.35,.87);g.add(core);
+  const coreLight=new THREE.PointLight(0xff35ed,22,10,2);
+  coreLight.position.set(0,3.35,1);g.add(coreLight);
+
+  const head=new THREE.Mesh(new THREE.SphereGeometry(.62,20,16),darkArmor);
+  head.scale.set(1,.95,.8);head.position.y=4.65;g.add(head);
+  const faceplate=new THREE.Mesh(new THREE.BoxGeometry(.83,.3,.12),armor);
+  faceplate.position.set(0,4.62,.52);g.add(faceplate);
+
+  for(const side of [-1,1]){
+    const eye=new THREE.Mesh(new THREE.BoxGeometry(.25,.12,.08),eyeGlow);
+    eye.position.set(side*.24,4.7,.61);g.add(eye);
+
+    const horn=new THREE.Mesh(new THREE.ConeGeometry(.27,1.45,8),purple);
+    horn.position.set(side*.62,5.3,0);horn.rotation.z=side*-.52;g.add(horn);
+
+    const shoulder=new THREE.Mesh(new THREE.SphereGeometry(.48,14,10),silver);
+    shoulder.position.set(side*1.12,3.95,0);shoulder.scale.set(1.35,.78,1);g.add(shoulder);
+    const spike=new THREE.Mesh(new THREE.ConeGeometry(.2,.72,7),purple);
+    spike.position.set(side*1.45,4.28,.05);spike.rotation.z=side*-.75;g.add(spike);
+
+    const upperArm=new THREE.Mesh(new THREE.CapsuleGeometry(.27,.9,8,12),armor);
+    upperArm.position.set(side*1.25,3.05,0);upperArm.rotation.z=side*-.16;g.add(upperArm);
+    const forearm=new THREE.Mesh(new THREE.CapsuleGeometry(.23,.72,8,12),darkArmor);
+    forearm.position.set(side*1.42,2.05,.08);g.add(forearm);
+    const hand=new THREE.Mesh(new THREE.IcosahedronGeometry(.29,1),purple);
+    hand.position.set(side*1.5,1.5,.15);g.add(hand);
+
+    for(let i=0;i<3;i++){
+      const claw=new THREE.Mesh(new THREE.ConeGeometry(.07,.42,6),silver);
+      claw.position.set(side*1.5+(i-1)*.16,1.22,.28);
+      claw.rotation.x=-.35;g.add(claw);
+    }
+
+    const leg=new THREE.Mesh(new THREE.CapsuleGeometry(.29,1.2,8,12),armor);
+    leg.position.set(side*.46,1.05,0);g.add(leg);
+    const boot=new THREE.Mesh(new THREE.BoxGeometry(.62,.32,.9),darkArmor);
+    boot.position.set(side*.46,.25,.22);g.add(boot);
+  }
+
+  const crown=new THREE.Group();crown.position.y=5.28;
+  const crownBand=new THREE.Mesh(new THREE.TorusGeometry(.58,.09,8,32),silver);
+  crownBand.rotation.x=Math.PI/2;crown.add(crownBand);
+  for(let i=-2;i<=2;i++){
+    const height=i===0?1.15:.82;
+    const spike=new THREE.Mesh(new THREE.ConeGeometry(i===0?.22:.16,height,8),i===0?silver:purple);
+    spike.position.set(i*.27,height*.38,0);crown.add(spike);
+  }
+  g.add(crown);
+
+  const cape=new THREE.Mesh(
+    new THREE.PlaneGeometry(2.5,3.4),
+    new THREE.MeshStandardMaterial({color:0x210b31,emissive:0x100018,side:THREE.DoubleSide,roughness:.82,metalness:.18})
+  );
+  cape.position.set(0,2.9,-.72);g.add(cape);
+
+  g.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;}});
+  return g;
+}
+
+function createEnemy(x,z,type='soldier'){
+  const isBoss=type==='boss',group=new THREE.Group();
+  group.add(isBoss?makeBoss():makeSoldier());group.position.set(x,0,z);
+  if(isBoss)group.scale.setScalar(1.45);
+  scene.add(group);
+  const enemy={mesh:group,boss:isBoss,hp:isBoss?900:100,maxHp:isBoss?900:100,speed:isBoss?1.15:1.75,attackTimer:.5,knockback:new THREE.Vector3(),slamTimer:3.2,slamWindup:0,slamRing:null};
+  enemies.push(enemy);
+  if(isBoss){boss=enemy;$('#bossName').style.display='block';toast('VORATH AWAKENS');}
+  return enemy;
+}
+
+function spawnBoss(){
+  if(boss||bossDefeated||bossStarted)return;
+  bossStarted=true;arenaActive=true;active=false;velocity.set(0,0,0);
+  player.position.set(0,0,-34);
+  const flash=$('#bossFlash');flash.classList.remove('active');void flash.offsetWidth;flash.classList.add('active');
+  toast('THE HOLLOW KING STIRS — ENTER THE SUNKEN CROWN');
+  setTimeout(()=>{
+    if(!renderer)return;
+    aim.yaw=Math.PI;camera.position.set(0,3.5,-41);active=true;clock.getDelta();
+    createEnemy(0,-68,'boss');
+  },1100);
+}
+
+function makeEffect(position,color=0x8cf5ff,count=12){
+  for(let i=0;i<count;i++){
+    if(effects.length>150){
+      const old=effects.shift();scene.remove(old.mesh);old.mesh.geometry.dispose();old.mesh.material.dispose();
+    }
+    const m=new THREE.Mesh(new THREE.IcosahedronGeometry(.045+Math.random()*.07,0),new THREE.MeshBasicMaterial({color,transparent:true}));
+    m.position.copy(position);scene.add(m);
+    effects.push({mesh:m,life:.35+Math.random()*.45,velocity:new THREE.Vector3((Math.random()-.5)*6,Math.random()*5,(Math.random()-.5)*6)});
+  }
+}
+function makeWarning(enemy){
+  if(enemy.slamRing)return;
+  const ring=new THREE.Mesh(new THREE.TorusGeometry(5.5,.12,8,64),new THREE.MeshBasicMaterial({color:0xff3e8b,transparent:true,opacity:.8}));
+  ring.rotation.x=Math.PI/2;ring.position.set(enemy.mesh.position.x,.12,enemy.mesh.position.z);
+  scene.add(ring);enemy.slamRing=ring;
+}
+function dodge(){
+  if(dodgeTimer>0||stamina<28)return;
+  const forward=new THREE.Vector3(Math.sin(aim.yaw),0,Math.cos(aim.yaw));
+  const right=new THREE.Vector3(forward.z,0,-forward.x),dir=new THREE.Vector3();
+  if(keys.KeyW)dir.add(forward);if(keys.KeyS)dir.sub(forward);
+  if(keys.KeyD)dir.add(right);if(keys.KeyA)dir.sub(right);
+  if(dir.lengthSq()<.01)dir.copy(forward);
+  dir.normalize();velocity.addScaledVector(dir,13);
+  dodgeTimer=.38;invulnerable=.55;stamina-=28;shake=Math.max(shake,.08);
+}
+function swingSword(){
+  if(attackCooldown>0)return;
+  attackCooldown=.48;swordSwing=.32;
+  const forward=new THREE.Vector3(Math.sin(aim.yaw),0,Math.cos(aim.yaw));
+  let hit=false;
+  for(const enemy of [...enemies]){
+    const toward=enemy.mesh.position.clone().sub(player.position);toward.y=0;
+    const distance=toward.length();
+    if(distance<(enemy.boss?8:4.7)&&distance>0&&forward.dot(toward.normalize())>.15){
+      enemy.hp-=58;
+      const push=enemy.mesh.position.clone().sub(player.position);push.y=0;push.normalize();
+      enemy.knockback.addScaledVector(push,enemy.boss?4:8);
+      makeEffect(enemy.mesh.position.clone().add(new THREE.Vector3(0,enemy.boss?3:1.5,0)),enemy.boss?0xe56aff:0x8cf5ff,14);
+      hit=true;if(enemy.hp<=0)defeatEnemy(enemy);
+    }
+  }
+  if(hit)shake=.12;
+}
+function defeatEnemy(enemy){
+  scene.remove(enemy.mesh);
+  if(enemy.slamRing)scene.remove(enemy.slamRing);
+  enemies=enemies.filter(e=>e!==enemy);
+  score+=enemy.boss?50:10;
+  makeEffect(enemy.mesh.position.clone().add(new THREE.Vector3(0,1,0)),enemy.boss?0xd45bff:0x9affd8,enemy.boss?40:18);
+  updateHUD();
+  if(enemy.boss){
+    boss=null;bossDefeated=true;$('#bossName').style.display='none';
+    toast('THE SUNKEN CROWN IS SILENT');
+    setTimeout(()=>endGame(true),900);
+  }
+}
+
+function resolveObstacles(){
+  for(const rock of obstacles){
+    const dx=player.position.x-rock.x,dz=player.position.z-rock.z;
+    const min=rock.r+PLAYER_RADIUS,d=Math.hypot(dx,dz);
+    if(d<min&&d>.001){
+      const push=(min-d)/d;player.position.x+=dx*push;player.position.z+=dz*push;
+      velocity.multiplyScalar(.45);
+    }
+  }
+  if(arenaActive){
+    const dx=player.position.x-ARENA_CENTER.x,dz=player.position.z-ARENA_CENTER.z,d=Math.hypot(dx,dz),limit=20.8;
+    if(d>limit){player.position.x=ARENA_CENTER.x+dx/d*limit;player.position.z=ARENA_CENTER.z+dz/d*limit;velocity.multiplyScalar(.35);}
+  }else{
+    player.position.x=THREE.MathUtils.clamp(player.position.x,-78,78);
+    player.position.z=THREE.MathUtils.clamp(player.position.z,-78,78);
+  }
+}
+
+function toggleInventory(force){
+  inventoryOpen=typeof force==='boolean'?force:!inventoryOpen;
+  $('#inventory').classList.toggle('hide',!inventoryOpen);
+  if(inventoryOpen)document.exitPointerLock?.();
+  else if(active)renderer.domElement.requestPointerLock?.();
+}
+function updateHUD(){
+  $('#health').style.width=`${Math.max(0,health/MAX_HEALTH*100)}%`;
+  $('#healthText').textContent=`${Math.max(0,health)} / ${MAX_HEALTH}`;
+  $('#stamina').style.width=`${stamina}%`;
+  $('#staminaText').textContent=`STAMINA ${Math.round(stamina)}%`;
+  $('#score').textContent=`SOULS ${score}`;
+  $('#inventorySouls').textContent=score;
+  $('#inventoryHealth').textContent=`${Math.max(0,health)} / ${MAX_HEALTH}`;
+  if(bossDefeated)$('#objective').textContent='OBJECTIVE: The Hollow King has fallen';
+  else if(bossStarted)$('#objective').textContent='OBJECTIVE: Slay Vorath in the Sunken Crown';
+  else if(score>=100)$('#objective').textContent='OBJECTIVE: Reach the Sunken Crown';
+  else $('#objective').textContent=`OBJECTIVE: Gather souls (${score}/100) — follow the road north`;
+}
+function drawMap(){
+  if(!player)return;
+  const c=mapCtx,w=mapCanvas.width,h=mapCanvas.height,scale=1.18;
+  c.clearRect(0,0,w,h);c.fillStyle='#07151d';c.fillRect(0,0,w,h);
+  const px=w/2,py=h/2;
+  c.save();c.translate(px,py);c.scale(scale,scale);c.translate(-player.position.x,-player.position.z);
+  c.fillStyle='#263a3f';c.fillRect(-75,-75,150,150);
+  c.strokeStyle='#718080';c.lineWidth=1;c.strokeRect(-75,-75,150,150);
+  c.strokeStyle='#9a8b69';c.lineWidth=5;c.beginPath();c.moveTo(0,25);c.lineTo(0,-55);c.stroke();
+  c.strokeStyle='#8e7771';c.lineWidth=2;
+  for(const [x,z] of [[-22,2],[-34,-7],[23,4],[35,9],[-12,-41],[14,-39],[-44,-38],[46,-43]])c.strokeRect(x-4,z-4,8,8);
+  for(const f of mapFeatures){c.fillStyle=f.color;c.beginPath();c.arc(f.x,f.z,2.5,0,Math.PI*2);c.fill();}
+  for(const p of pickups)if(p.alive){c.fillStyle=p.type==='health'?'#75ffb4':'#67eaff';c.fillRect(p.group.position.x-.8,p.group.position.z-.8,1.6,1.6);}
+  for(const e of enemies){c.fillStyle=e.boss?'#ff55df':'#ff7167';c.beginPath();c.arc(e.mesh.position.x,e.mesh.position.z,e.boss?2.5:1.6,0,Math.PI*2);c.fill();}
+  c.fillStyle='#fff';c.beginPath();c.arc(player.position.x,player.position.z,2.2,0,Math.PI*2);c.fill();
+  c.strokeStyle='#fff';c.lineWidth=1.5;c.beginPath();c.moveTo(player.position.x,player.position.z);
+  c.lineTo(player.position.x+Math.sin(aim.yaw)*5,player.position.z+Math.cos(aim.yaw)*5);c.stroke();
+  c.restore();
+}
+function updatePickups(time){
+  for(const p of pickups){
+    if(!p.alive)continue;
+    p.group.rotation.y=time*1.4;p.group.position.y=p.baseY+Math.sin(time*2.5)*.18;
+    if(Math.hypot(player.position.x-p.group.position.x,player.position.z-p.group.position.z)<1.6){
+      p.alive=false;scene.remove(p.group);
+      if(p.type==='health'){health=Math.min(MAX_HEALTH,health+650);toast('HEALTH RESTORED');}
+      else{score+=10;toast('+10 SOULS');}
+      updateHUD();
+    }
+  }
+}
+function updateHazards(dt){
+  hazardCooldown=Math.max(0,hazardCooldown-dt);
+  for(const h of hazards){
+    if(Math.hypot(player.position.x-h.x,player.position.z-h.z)<h.r&&hazardCooldown<=0&&invulnerable<=0){
+      health=Math.max(0,health-90);hazardCooldown=.65;flashDamage();updateHUD();toast('VOID ROT — LEAVE THE CORRUPTION');
+    }
+  }
+}
+function updateEffects(dt,time){
+  for(let i=effects.length-1;i>=0;i--){
+    const e=effects[i];e.life-=dt;e.velocity.y-=9*dt;e.mesh.position.addScaledVector(e.velocity,dt);
+    e.mesh.material.opacity=Math.max(0,e.life*2);
+    if(e.life<=0){scene.remove(e.mesh);e.mesh.geometry.dispose();e.mesh.material.dispose();effects.splice(i,1);}
+  }
+  const dust=scene.children.find(o=>o.userData.drift);
+  if(dust){
+    const p=dust.geometry.attributes.position;
+    for(let i=0;i<p.count;i++){p.array[i*3+1]+=.12*dt;if(p.array[i*3+1]>18)p.array[i*3+1]=0;}
+    p.needsUpdate=true;
+  }
+  if(arenaRing)arenaRing.material.color.setHSL(.52+Math.sin(time*1.5)*.035,.85,.65);
+  for(const o of scene.children)if(o.userData.float)o.position.y=2.1+Math.sin(time*1.6)*.22;
+}
+function updateEnemies(dt){
+  for(const e of [...enemies]){
+    const toward=player.position.clone().sub(e.mesh.position);toward.y=0;
+    const distance=toward.length();
+    if(distance>.01){
+      const direction=toward.clone().normalize();
+      const speed=e.boss&&e.hp<e.maxHp*.5?e.speed*1.35:e.speed;
+      if(e.slamWindup<=0)e.mesh.position.addScaledVector(direction,speed*dt);
+      e.mesh.position.addScaledVector(e.knockback,dt);
+      e.knockback.multiplyScalar(Math.exp(-5*dt));
+      e.mesh.rotation.y=Math.atan2(direction.x,direction.z);
+    }
+    e.attackTimer-=dt;
+    if(e.boss){
+      e.slamTimer-=dt;
+      if(e.slamTimer<=0&&e.slamWindup<=0&&distance<15){
+        e.slamWindup=1.15;e.slamTimer=e.hp<e.maxHp*.5?3.4:4.8;
+        makeWarning(e);toast('VORATH IS WINDING UP — DODGE');
+      }
+      if(e.slamWindup>0){
+        e.slamWindup-=dt;
+        if(e.slamRing){
+          e.slamRing.position.x=e.mesh.position.x;e.slamRing.position.z=e.mesh.position.z;
+          e.slamRing.scale.setScalar(1+(1.15-e.slamWindup)*.2);
+        }
+        if(e.slamWindup<=0){
+          if(e.slamRing){scene.remove(e.slamRing);e.slamRing=null;}
+          makeEffect(e.mesh.position.clone().add(new THREE.Vector3(0,.25,0)),0xff3e8b,32);shake=.3;
+          if(distance<6.2&&invulnerable<=0){
+            health=Math.max(0,health-(e.hp<e.maxHp*.5?220:150));
+            const knock=player.position.clone().sub(e.mesh.position);knock.y=0;knock.normalize();
+            velocity.addScaledVector(knock,10);flashDamage();updateHUD();
+          }
+        }
+      }
+      $('#bossHealth').style.width=`${Math.max(0,e.hp/e.maxHp*100)}%`;
+    }
+    if(distance<(e.boss?3.8:1.8)&&e.attackTimer<=0&&(!e.boss||e.slamWindup<=0)){
+      if(invulnerable<=0){health=Math.max(0,health-(e.boss?70:38));flashDamage();updateHUD();}
+      e.attackTimer=e.boss?1.25:1.05;
+    }
+  }
+}
+function flashDamage(){damageFlash=.32;$('#damageVignette').style.opacity='.8';}
+
+function animate(){
+  requestAnimationFrame(animate);
+  if(!active)return;
+  const dt=Math.min(clock.getDelta(),.04),time=clock.elapsedTime;
+  attackCooldown=Math.max(0,attackCooldown-dt);
+  invulnerable=Math.max(0,invulnerable-dt);
+  dodgeTimer=Math.max(0,dodgeTimer-dt);
+  damageFlash=Math.max(0,damageFlash-dt);
+  toastTimer=Math.max(0,toastTimer-dt);
+  if(toastTimer===0)$('#toast').style.opacity='0';
+  if(damageFlash===0)$('#damageVignette').style.opacity='0';
+  if(shake>0)shake=Math.max(0,shake-dt);
+
+  const forward=new THREE.Vector3(Math.sin(aim.yaw),0,Math.cos(aim.yaw));
+  const right=new THREE.Vector3(forward.z,0,-forward.x),move=new THREE.Vector3();
+  if(keys.KeyW)move.add(forward);if(keys.KeyS)move.sub(forward);
+  if(keys.KeyD)move.add(right);if(keys.KeyA)move.sub(right);
+  const moving=move.lengthSq()>0;
+  const sprinting=moving&&(keys.ShiftLeft||keys.ShiftRight)&&stamina>0&&dodgeTimer<=0;
+  if(sprinting)stamina=Math.max(0,stamina-24*dt);else stamina=Math.min(100,stamina+17*dt);
+  if(moving&&dodgeTimer<=0){
+    move.normalize();const speed=sprinting?12:7.5;
+    velocity.x=THREE.MathUtils.damp(velocity.x,move.x*speed,12,dt);
+    velocity.z=THREE.MathUtils.damp(velocity.z,move.z*speed,12,dt);
+  }else if(!moving&&dodgeTimer<=0){
+    velocity.x=THREE.MathUtils.damp(velocity.x,0,9,dt);
+    velocity.z=THREE.MathUtils.damp(velocity.z,0,9,dt);
+  }
+  player.position.addScaledVector(velocity,dt);resolveObstacles();
+
+  camera.position.lerp(player.position.clone().addScaledVector(forward,-7).add(new THREE.Vector3(0,3.1+aim.pitch*3,0)),1-Math.exp(-7*dt));
+  if(shake>0)camera.position.x+=(Math.random()-.5)*shake;
+  camera.lookAt(player.position.clone().add(new THREE.Vector3(0,1.7,0)).addScaledVector(forward,2.4).add(new THREE.Vector3(0,-aim.pitch*2,0)));
+  hero.rotation.y=aim.yaw;
+
+  if(swordSwing>0){
+    swordSwing-=dt;const swing=Math.sin((swordSwing/.32)*Math.PI);
+    hero.rightArm.rotation.z=-.45-swing*.8;hero.rightArm.rotation.x=-swing*1.35;sword.rotation.z=.08+swing*.55;
+  }else{
+    sword.rotation.z=THREE.MathUtils.damp(sword.rotation.z,.08,12,dt);
+    hero.rightArm.rotation.z=THREE.MathUtils.damp(hero.rightArm.rotation.z,0,12,dt);
+    hero.rightArm.rotation.x=THREE.MathUtils.damp(hero.rightArm.rotation.x,0,12,dt);
+  }
+  if(moving){
+    const phase=time*(sprinting?14:10);
+    hero.leftArm.rotation.x=Math.sin(phase)*.3;
+    if(swordSwing<=0)hero.rightArm.rotation.x=-Math.sin(phase)*.3;
+    hero.leftLeg.rotation.x=-Math.sin(phase)*.38;hero.rightLeg.rotation.x=Math.sin(phase)*.38;
+    hero.position.y=Math.abs(Math.sin(phase))*.035;
+  }else{
+    hero.leftArm.rotation.x=THREE.MathUtils.damp(hero.leftArm.rotation.x,0,10,dt);
+    hero.leftLeg.rotation.x=THREE.MathUtils.damp(hero.leftLeg.rotation.x,0,10,dt);
+    hero.rightLeg.rotation.x=THREE.MathUtils.damp(hero.rightLeg.rotation.x,0,10,dt);
+    hero.position.y=THREE.MathUtils.damp(hero.position.y,0,10,dt);
+  }
+
+  if(!bossStarted){
+    spawnTimer-=dt;
+    if(spawnTimer<=0&&enemies.length<7){
+      spawnTimer=2.8;
+      const a=Math.random()*Math.PI*2,r=25+Math.random()*22;
+      const x=player.position.x+Math.sin(a)*r,z=player.position.z+Math.cos(a)*r;
+      if(Math.abs(x)<72&&Math.abs(z)<72&&Math.hypot(x,z+55)>27)createEnemy(x,z);
+    }
+  }
+  updateEnemies(dt);updatePickups(time);updateHazards(dt);updateEffects(dt,time);
+  if(score>=100&&!bossStarted)spawnBoss();
+  if(health<=0){endGame(false);return;}
+  if(stamina<0||stamina>100)stamina=THREE.MathUtils.clamp(stamina,0,100);
+  if(Math.floor(time*5)!==Math.floor((time-dt)*5)){updateHUD();drawMap();}
+  renderer.render(scene,camera);
+}
+
+function endGame(victory){
+  if(!active)return;
+  active=false;document.exitPointerLock?.();
+  $('#endTitle').textContent=victory?'THE VOID IS SILENT':'DARKNESS WINS';
+  $('#endSub').textContent=victory?'Vorath has fallen. The road is yours.':'The ruined road waits for your return.';
+  $('#gameOver').classList.remove('hide');
+  ['#hud','#crosshair','#hint','#mapWrap'].forEach(s=>$(s).classList.add('hide'));
+  $('#inventory').classList.add('hide');$('#bossName').style.display='none';
+}
+addEventListener('resize',()=>{
+  if(!camera||!renderer)return;
+  camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);
+});
+</script>
+</body>
+</html>
