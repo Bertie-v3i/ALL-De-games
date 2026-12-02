@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Maze Monsters</title>
+<style>
+*{box-sizing:border-box}body{margin:0;overflow:hidden;background:#080a0f;color:#fff;font-family:Arial,sans-serif}canvas{display:block}#menu,#gunMenu,#gameover,#victory{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:radial-gradient(circle,#253044 0,#090b12 65%,#020305 100%);z-index:10;text-align:center}#gunMenu,#gameover,#victory{display:none}.hidden{display:none!important}h1{font-size:clamp(44px,9vw,100px);margin:0 0 20px;text-shadow:0 0 25px #68e7ff;letter-spacing:8px}h2{font-size:32px;margin:0 0 30px}.btn{min-width:220px;margin:8px;padding:16px 28px;border:2px solid #7ceaff;border-radius:8px;background:#101827;color:#fff;font-size:20px;font-weight:bold;cursor:pointer;box-shadow:0 0 18px #5ac8d866}.btn:hover{background:#1b3d4f;transform:translateY(-2px)}.guns{display:flex;flex-wrap:wrap;justify-content:center}.gun{width:230px;margin:10px;padding:18px}.gun b{display:block;font-size:23px;margin-bottom:8px}.gun span{color:#aebbd0;font-size:14px}.hud{position:fixed;z-index:5;pointer-events:none;font-weight:bold;text-shadow:2px 2px 2px #000}.hud#health{left:20px;bottom:18px;font-size:24px}.hud#wave{right:20px;top:18px;font-size:22px}.hud#ammo{right:20px;bottom:18px;font-size:24px}.crosshair{position:fixed;z-index:6;left:50%;top:50%;width:18px;height:18px;transform:translate(-50%, -50%);pointer-events:none}.crosshair:before,.crosshair:after{content:"";position:absolute;background:#fff;box-shadow:0 0 3px #000}.crosshair:before{left:8px;top:0;width:2px;height:18px}.crosshair:after{left:0;top:8px;width:18px;height:2px}.damage{position:fixed;inset:0;z-index:7;pointer-events:none;border:0 solid #f00}.hint{position:fixed;left:50%;bottom:68px;z-index:5;transform:translateX(-50%);opacity:.8;text-shadow:2px 2px 2px #000}.bar{width:260px;height:18px;border:2px solid #fff;background:#300;margin:8px auto}.bar div{height:100%;width:100%;background:#35d66a}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="menu"><h1>MAZE MONSTERS</h1><p>Survive the waves. Clear the maze.</p><button class="btn" id="start">START</button></div>
+<div id="gunMenu"><h2>CHOOSE YOUR WEAPON</h2><div class="guns">
+<button class="btn gun" data-gun="pistol"><b>PISTOL</b><span>Fast • 12 ammo<br>Balanced damage</span></button>
+<button class="btn gun" data-gun="rifle"><b>RIFLE</b><span>Fastest • 30 ammo<br>Rapid fire</span></button>
+<button class="btn gun" data-gun="shotgun"><b>SHOTGUN</b><span>Slow • 8 ammo<br>Heavy damage</span></button>
+</div></div>
+<div id="gameover"><h2>YOU WERE DEFEATED</h2><button class="btn" id="retry">TRY AGAIN</button></div>
+<div id="victory"><h2>MAZE CLEARED!</h2><button class="btn" id="again">PLAY AGAIN</button></div>
+<div id="health" class="hud hidden"></div><div id="wave" class="hud hidden"></div><div id="ammo" class="hud hidden"></div><div class="crosshair hidden"></div><div id="damage" class="damage"></div><div id="hint" class="hint hidden">WASD move • Mouse aim • Click shoot • R reload • P pause</div>
+<script>
+(()=>{'use strict';
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+let W,H;
+function resize(){W=canvas.width=innerWidth;H=canvas.height=innerHeight}addEventListener('resize',resize);resize();
+const map=[
+'1111111111111111',
+'1000001000000001',
+'1011101011111101',
+'1010001000000101',
+'1010111110110101',
+'1000100000100101',
+'1110101111100101',
+'1000101000000001',
+'1011101011111101',
+'1010000010000101',
+'1011111010111101',
+'1000000010000001',
+'1011111110111101',
+'1000000000000001',
+'1111111111111111'
+];
+const TILE=64;
+const guns={pistol:{damage:34,mag:12,delay:280,pellets:1,spread:.01,reload:1000},rifle:{damage:22,mag:30,delay:105,pellets:1,spread:.018,reload:1500},shotgun:{damage:18,mag:8,delay:700,pellets:7,spread:.13,reload:1800}};
+let player,gun,ammo,magAmmo,reloading,monsters,bullets,wave,playing,paused,lastTime,lastShot,hurt;
+const keys={};
+addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=true;if(e.key.toLowerCase()==='r')reload();if(e.key.toLowerCase()==='p'&&playing){paused=!paused}});addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+canvas.addEventListener('click',()=>{if(playing&&!paused)canvas.requestPointerLock?.()});
+addEventListener('mousemove',e=>{if(document.pointerLockElement===canvas&&playing&&!paused)player.a+=e.movementX*.0025});
+canvas.addEventListener('mousedown',shoot);
+function solid(x,y){let mx=Math.floor(x/TILE),my=Math.floor(y/TILE);return !map[my]||map[my][mx]==='1'}
+function reset(name){gun=guns[name];player={x:1.5*TILE,y:13.5*TILE,a:0,hp:100};ammo=gun.mag;magAmmo=gun.mag;reloading=false;monsters=[];bullets=[];wave=1;playing=true;paused=false;lastShot=0;hurt=0;document.querySelectorAll('#menu,#gunMenu,#gameover,#victory').forEach(e=>e.classList.add('hidden'));document.querySelectorAll('.hud,.crosshair,#hint').forEach(e=>e.classList.remove('hidden'));spawnWave();requestAnimationFrame(loop)}
+function spawnWave(){monsters=[];let count=wave===1?5:wave===2?8:12;if(wave>3){win();return}for(let i=0;i<count;i++){let x,y;do{x=(1+Math.random()*14)*TILE;y=(1+Math.random()*12)*TILE}while(solid(x,y)||Math.hypot(x-player.x,y-player.y)<300);monsters.push({x,y,hp:45+wave*15,speed:48+wave*10,phase:Math.random()*6,hit:0})}updateHud()}
+function updateHud(){document.getElementById('health').innerHTML='HEALTH: '+Math.max(0,Math.ceil(player.hp));document.getElementById('wave').innerHTML='WAVE '+wave+' / 3';document.getElementById('ammo').innerHTML=(reloading?'RELOADING':ammo+' / '+gun.mag)}
+function reload(){if(reloading||ammo===gun.mag)return;if(ammo<gun.mag){reloading=true;updateHud();setTimeout(()=>{ammo=gun.mag;reloading=false;updateHud()},gun.reload)}}
+function shoot(){if(!playing||paused||reloading)return;let now=performance.now();if(now-lastShot<gun.delay||ammo<=0){if(ammo<=0)reload();return}lastShot=now;ammo--;updateHud();for(let i=0;i<gun.pellets;i++){let a=player.a+(Math.random()-.5)*gun.spread;bullets.push({x:player.x,y:player.y,a,life:.18+Math.random*.08})}}
+function win(){playing=false;document.exitPointerLock?.();document.getElementById('victory').style.display='flex';document.querySelectorAll('.hud,.crosshair,#hint').forEach(e=>e.classList.add('hidden'))}
+function die(){playing=false;document.exitPointerLock?.();document.getElementById('gameover').style.display='flex';document.querySelectorAll('.hud,.crosshair,#hint').forEach(e=>e.classList.add('hidden'))}
+function moveEntity(o,dx,dy,r){if(!solid(o.x+dx,o.y,r&&0)||Math.abs(dx)>0){/* handled below */}let nx=o.x+dx,ny=o.y+dy;if(!solid(nx-o.r||nx,o.y))o.x=nx;if(!solid(o.x,ny-o.r||ny))o.y=ny}
+function loop(t){if(!playing)return;let dt=Math.min(.033,(t-lastTime)/1000||0);lastTime=t;if(!paused){update(dt);render()}else{ctx.fillStyle='rgba(0,0,0,.7)';ctx.fillRect(0,0,W,H);ctx.fillStyle='#fff';ctx.textAlign='center';ctx.font='48px Arial';ctx.fillText('PAUSED',W/2,H/2)}requestAnimationFrame(loop)}
+function update(dt){let speed=170*(keys.shift?1.45:1),cos=Math.cos(player.a),sin=Math.sin(player.a),dx=(keys.d?1:keys.arrowright?1:0-(keys.a?1:keys.arrowleft?1:0))*speed*dt,dy=(keys.w?1:keys.arrowup?1:0-(keys.s?1:keys.arrowdown?1:0))*speed*dt;let fx=(-sin*0+cos*(dx))+cos*(0),sx=cos*(0)+sin*(0);let mx=(keys.d||keys.arrowright?1:0)-(keys.a||keys.arrowleft?1:0);let my=(keys.w||keys.arrowup?1:0)-(keys.s||keys.arrowdown?1:0);let mvx=(cos*my-sin*mx)*speed*dt,mvy=(sin*my+cos*mx)*speed*dt;if(!solid(player.x+mvx,player.y))player.x+=mvx;if(!solid(player.x,player.y+mvy))player.y+=mvy;
+for(let i=bullets.length-1;i>=0;i--){let b=bullets[i];b.life-=dt;let nx=b.x+Math.cos(b.a)*700*dt,ny=b.y+Math.sin(b.a)*700*dt;if(solid(nx,ny)||b.life<=0){bullets.splice(i,1);continue}b.x=nx;b.y=ny;for(let j=monsters.length-1;j>=0;j--){let m=monsters[j];if(Math.hypot(b.x-m.x,b.y-m.y)<22){m.hp-=gun.damage;bullets.splice(i,1);m.hit=.12;if(m.hp<=0)monsters.splice(j,1);break}}}
+for(let m of monsters){let d=Math.hypot(player.x-m.x,player.y-m.y),a=Math.atan2(player.y-m.y,player.x-m.x);if(d>42&&!solid(m.x+Math.cos(a)*m.speed*dt,m.y+Math.sin(a)*m.speed*dt)){m.x+=Math.cos(a)*m.speed*dt;m.y+=Math.sin(a)*m.speed*dt}if(d<38){player.hp-=14*dt;hurt=.12;if(player.hp<=0){die();return}}m.hit=Math.max(0,m.hit-dt)}if(hurt>0){hurt-=dt;document.getElementById('damage').style.borderWidth=(hurt*20)+'px'}if(monsters.length===0){wave++;if(wave>3){win()}else spawnWave()}updateHud()}
+function castRay(a){let sin=Math.sin(a),cos=Math.cos(a),dist=0;while(dist<900&&!solid(player.x+cos*dist,player.y+sin*dist))dist+=3;return dist}
+function render(){ctx.fillStyle='#090b10';ctx.fillRect(0,0,W,H);const horizon=H*.5;ctx.fillStyle='#151d27';ctx.fillRect(0,horizon,W,horizon);ctx.fillStyle='#0c1016';ctx.fillRect(0,0,W,horizon);ctx.fillStyle='#242b33';ctx.fillRect(0,horizon,W,2);
+let rays=240,fov=Math.PI/3;for(let i=0;i<rays;i++){let offset=(i/rays-.5)*fov,a=player.a+offset,d=castRay(a)*Math.cos(offset),size=Math.min(H*2,H*TILE/d);let shade=Math.max(20,160-d*.12);ctx.fillStyle=`rgb(${shade*.75},${shade*.82},${shade*.9})`;ctx.fillRect(i*W/rays,horizon-size/2,W/rays+1,size)}
+let objs=monsters.map(m=>({m,d:Math.hypot(m.x-player.x,m.y-player.y),a:Math.atan2(m.y-player.y,m.x-player.x)})).sort((a,b)=>b.d-a.d);for(let o of objs){let da=Math.atan2(Math.sin(o.a-player.a),Math.cos(o.a-player.a));if(Math.abs(da)<Math.PI/3){let sx=W/2+da/(Math.PI/3)*W/2,rel=o.d*Math.cos(da),size=Math.min(H*2,H*48/rel);let sy=horizon;ctx.save();ctx.translate(sx,sy);ctx.scale(1,1);ctx.fillStyle=o.m.hit?'#fff':'#6b1827';ctx.fillRect(-size*.35,-size*.9,size*.7,size*.9);ctx.fillStyle='#e85d65';ctx.beginPath();ctx.arc(0,-size*.95,size*.28,0,Math.PI*2);ctx.fill();ctx.fillStyle='#ffdf72';ctx.fillRect(-size*.16,-size,size*.09,size*.09);ctx.fillRect(size*.07,-size,size*.09,size*.09);ctx.restore()}}
+ctx.fillStyle='#1a1c20';ctx.fillRect(W*.38,H*.78,W*.24,H*.22);ctx.fillStyle='#5b6068';ctx.fillRect(W*.43,H*.72,W*.14,H*.28);ctx.fillStyle='#111';ctx.fillRect(W*.48,H*.68,W*.04,H*.32);
+if(hurt>0){document.getElementById('damage').style.borderWidth=(hurt*20)+'px'}}
+for(const id of ['start'])document.getElementById(id).onclick=()=>{document.getElementById('menu').style.display='none';document.getElementById('gunMenu').style.display='flex'};
+document.querySelectorAll('.gun').forEach(b=>b.onclick=()=>reset(b.dataset.gun));document.getElementById('retry').onclick=()=>{document.getElementById('gameover').style.display='none';document.getElementById('gunMenu').style.display='flex'};document.getElementById('again').onclick=()=>{document.getElementById('victory').style.display='none';document.getElementById('gunMenu').style.display='flex'};
+})();
+</script>
+</body>
+</html>
