@@ -1,6 +1,6 @@
 # ALL-De-games
-ALL the games
-Ask me to be able to edit
+Welcome to all de games you can upload any game in any format like HTML, Python ,CC+ and more we make events and more thanks for reading. :D 
+Ask Bertie-v3i to be able to edit and become a contributor in the respondetory
 
 
 # Best 3 games of the month
@@ -11,7 +11,7 @@ Ask me to be able to edit
 
 3. <img width="335" height="30" alt="image" src="https://github.com/user-attachments/assets/5e7a040a-6c23-4bb1-8a84-fdbcb8bfd88c" />
 
-# Contacts for members:
+# Contacts for main members:
 Email:tedtedted12125454@outlook.com
 Email:rkemp@fsmschool.com
 Email:wmanners@fsmschool.com
