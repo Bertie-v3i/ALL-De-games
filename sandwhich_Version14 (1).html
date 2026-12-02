@@ -1,0 +1,2376 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sandwhich & Him: Garden Heroes</title>
+  <style>
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      background: radial-gradient(ellipse at center, #303329, #141923 75%);
+      color: #fff3d4;
+      font-family: system-ui, sans-serif;
+    }
+
+    .wrap { width: min(96vw, 1000px); }
+
+    canvas {
+      display: block;
+      width: 100%;
+      border: 3px solid #6e6345;
+      border-radius: 14px;
+      background: #70864c;
+      box-shadow: 0 16px 55px #0009;
+      cursor: crosshair;
+      touch-action: none;
+    }
+
+    .help {
+      margin: 10px 0 0;
+      text-align: center;
+      color: #d3d4c2;
+      font-size: 13px;
+      line-height: 1.7;
+    }
+
+    kbd {
+      padding: 2px 6px;
+      border: 1px solid #77745d;
+      border-radius: 5px;
+      background: #34372d;
+      color: #fff3d4;
+    }
+  </style>
+</head>
+
+<body>
+<main class="wrap">
+  <canvas id="game" width="1000" height="620"></canvas>
+  <p class="help">
+    P1: <kbd>WASD</kbd> move · Mouse aim/click attack · <kbd>E</kbd> blast ·
+    <kbd>Space</kbd> jump · <kbd>1</kbd> swap · <kbd>F</kbd> fuse<br>
+    P2: <kbd>Arrow keys</kbd> move/aim · <kbd>Numpad 0</kbd> attack ·
+    <kbd>Numpad 1</kbd> spin · <kbd>Numpad 2</kbd> jump
+  </p>
+</main>
+
+<script>
+(() => {
+  const canvas = document.getElementById("game");
+  const ctx = canvas.getContext("2d");
+  const W = canvas.width;
+  const H = canvas.height;
+  const WORLD = { w: 2400, h: 1800 };
+  const keys = new Set();
+  const mouse = { x: W / 2, y: H / 2, down: false };
+
+  let state = "menu";
+  let twoPlayer = false;
+  let p1, p2;
+  let enemies = [];
+  let bullets = [];
+  let bossBullets = [];
+  let particles = [];
+  let boss = null;
+  let wave = 1;
+  let kills = 0;
+  let bossCount = 0;
+  let spawnTimer = 0;
+  let elapsed = 0;
+  let lastTime = 0;
+  let notice = "";
+  let noticeTime = 0;
+  let menuButtons = [];
+  let floorMarks = [];
+  let nextUpgrade = 5;
+  let fusionSavedP2 = null;
+  let fusionSavedForm = "sandwhich";
+
+  let upgrades = {
+    nailDamage: 0,
+    fireRate: 0,
+    extraNails: 0,
+    blastPower: 0,
+    spinPower: 0,
+    speed: 0
+  };
+
+  const hats = [
+    { name: "Fedora", style: "fedora" },
+    { name: "Top hat", style: "top" },
+    { name: "Chef hat", style: "chef" },
+    { name: "Skater cap", style: "cap" }
+  ];
+  let hatIndex = 0;
+
+  for (let i = 0; i < 400; i++) {
+    floorMarks.push({
+      x: Math.random() * WORLD.w,
+      y: Math.random() * WORLD.h,
+      r: 2 + Math.random() * 8,
+      turn: Math.random() * Math.PI
+    });
+  }
+
+  function clamp(n, min, max) {
+    return Math.max(min, Math.min(max, n));
+  }
+
+  function dist(a, b) {
+    return Math.hypot(a.x - b.x, a.y - b.y);
+  }
+
+  function say(text, duration = 2) {
+    notice = text;
+    noticeTime = duration;
+  }
+
+  function newPlayer(x, y, kind) {
+    return {
+      x,
+      y,
+      kind,
+      r: kind === "him" ? 18 : 17,
+      hp: 100,
+      maxHp: 100,
+      speed: 230,
+      facing: 0,
+      invincible: 0,
+      jumpTime: 0,
+      jumpCooldown: 0,
+      shotCooldown: 0,
+      abilityCooldown: 0,
+      spin: null,
+      upgrades: {
+        damage: 0,
+        rate: 0,
+        extra: 0,
+        ability: 0,
+        speed: 0
+      }
+    };
+  }
+
+  function startGame() {
+    p1 = newPlayer(WORLD.w / 2, WORLD.h / 2, "sandwhich");
+    p2 = twoPlayer
+      ? newPlayer(WORLD.w / 2 - 60, WORLD.h / 2 + 55, "him")
+      : null;
+
+    enemies = [];
+    bullets = [];
+    bossBullets = [];
+    particles = [];
+    boss = null;
+    wave = 1;
+    kills = 0;
+    bossCount = 0;
+    elapsed = 0;
+    spawnTimer = 0.6;
+    nextUpgrade = 5;
+    fusionSavedP2 = null;
+    fusionSavedForm = "sandwhich";
+
+    upgrades = {
+      nailDamage: 0,
+      fireRate: 0,
+      extraNails: 0,
+      blastPower: 0,
+      spinPower: 0,
+      speed: 0
+    };
+
+    state = "playing";
+    say(
+      twoPlayer
+        ? "Sandwhich and Him, garden heroes!"
+        : "The garden is hungry...",
+      2.5
+    );
+  }
+
+  function getCamera() {
+    return {
+      x: clamp(p1.x - W / 2, 0, WORLD.w - W),
+      y: clamp(p1.y - H / 2, 0, WORLD.h - H)
+    };
+  }
+
+  function aimAtMouse(player) {
+    const cam = getCamera();
+    return {
+      x: cam.x + mouse.x,
+      y: cam.y + mouse.y
+    };
+  }
+
+  function fireNails(player, angle, damageBonus = 0) {
+    const count = 1 + player.upgrades.extra;
+
+    for (let i = 0; i < count; i++) {
+      const spread = (i - (count - 1) / 2) * 0.12;
+      const a = angle + spread;
+
+      bullets.push({
+        x: player.x + Math.cos(a) * 20,
+        y: player.y + Math.sin(a) * 20,
+        vx: Math.cos(a) * 660,
+        vy: Math.sin(a) * 660,
+        life: 1.15,
+        r: 4,
+        damage: 24 + player.upgrades.damage * 8 + damageBonus
+      });
+    }
+  }
+
+  function launchSpin(player, omega = false) {
+    if (player.spin) return;
+
+    const angle = player.facing;
+    player.spin = {
+      x: player.x,
+      y: player.y,
+      dx: Math.cos(angle),
+      dy: Math.sin(angle),
+      angle,
+      distance: 0,
+      maxDistance: 500,
+      direction: 1,
+      speed: omega ? 980 : 850,
+      hit: new Set(),
+      time: 0,
+      omega,
+      rapidTimer: 0
+    };
+
+    burst(player.x, player.y, omega ? "#c85cff" : "#a9eaff", 14);
+    say(omega ? "HIMWHICH: OMEGA SPIN!" : "HIM'S SPIN ATTACK!", 1);
+  }
+
+  function toggleFusion() {
+    if (!p1) return;
+
+    if (p1.kind !== "himwhich") {
+      fusionSavedForm = p1.kind;
+      p1.kind = "himwhich";
+      p1.spin = null;
+
+      if (p2) {
+        fusionSavedP2 = p2;
+        p2 = null;
+      }
+
+      say("FUSION! SANDWHICH + HIM = HIMWHICH!", 2.5);
+      burst(p1.x, p1.y, "#c85cff", 30);
+    } else {
+      p1.kind = fusionSavedForm || "sandwhich";
+      p1.spin = null;
+
+      if (fusionSavedP2) {
+        p2 = fusionSavedP2;
+        p2.x = clamp(p1.x - 55, 28, WORLD.w - 28);
+        p2.y = clamp(p1.y + 55, 28, WORLD.h - 28);
+        fusionSavedP2 = null;
+      }
+
+      say("FUSION ENDED!", 1.5);
+      burst(p1.x, p1.y, "#a9eaff", 18);
+    }
+  }
+
+  function firePlayerAttack(player, isPlayerTwo = false) {
+    if (player.shotCooldown > 0) return;
+
+    if (
+      player.kind === "him" ||
+      player.kind === "himwhich"
+    ) {
+      launchSpin(player, player.kind === "himwhich");
+      player.shotCooldown = player.kind === "himwhich" ? 0.3 : 0.85;
+      return;
+    }
+
+    let angle;
+
+    if (isPlayerTwo) {
+      angle = player.facing;
+    } else {
+      const aim = aimAtMouse(player);
+      angle = Math.atan2(aim.y - player.y, aim.x - player.x);
+      player.facing = angle;
+    }
+
+    fireNails(player, angle);
+    player.shotCooldown = Math.max(
+      0.07,
+      0.18 - player.upgrades.rate * 0.018
+    );
+
+    burst(
+      player.x + Math.cos(angle) * 20,
+      player.y + Math.sin(angle) * 20,
+      "#fff0a8",
+      3
+    );
+  }
+
+  function useAbility(player) {
+    if (player.abilityCooldown > 0) return;
+
+    if (
+      player.kind === "him" ||
+      player.kind === "himwhich"
+    ) {
+      launchSpin(player, player.kind === "himwhich");
+      player.abilityCooldown =
+        player.kind === "himwhich"
+          ? 0.35
+          : Math.max(0.5, 1.2 - player.upgrades.ability * 0.12);
+      return;
+    }
+
+    const targets = enemies
+      .concat(boss ? [boss] : [])
+      .filter(target => target.hp > 0)
+      .sort((a, b) => dist(player, a) - dist(player, b));
+
+    if (!targets.length) {
+      say("No critters nearby! Press P to summon a boss.");
+      return;
+    }
+
+    const target = targets[0];
+    const angle = Math.atan2(
+      target.y - player.y,
+      target.x - player.x
+    );
+    const spreadCount = 5 + player.upgrades.ability;
+
+    for (let i = 0; i < spreadCount; i++) {
+      const offset =
+        (i - (spreadCount - 1) / 2) * 0.12;
+
+      bullets.push({
+        x: player.x,
+        y: player.y,
+        vx: Math.cos(angle + offset) * 760,
+        vy: Math.sin(angle + offset) * 760,
+        life: 1,
+        r: 5,
+        damage: 38 + upgrades.blastPower * 12
+      });
+    }
+
+    player.abilityCooldown = Math.max(
+      0.8,
+      2.4 - player.upgrades.ability * 0.2
+    );
+    say("NAIL BLAST!", 0.8);
+  }
+
+  function jump(player) {
+    if (player.jumpCooldown > 0 || player.jumpTime > 0) return;
+
+    player.jumpTime = 0.62;
+    player.jumpCooldown = 0.3;
+    burst(player.x, player.y + 7, "#d5d69c", 5);
+  }
+
+  function summonBoss() {
+    if (state !== "playing") return;
+
+    bossCount++;
+    boss = {
+      x: clamp(p1.x + 260, 100, WORLD.w - 100),
+      y: clamp(p1.y - 180, 100, WORLD.h - 100),
+      r: 40,
+      hp: 420 + bossCount * 75,
+      maxHp: 420 + bossCount * 75,
+      speed: 70 + Math.min(bossCount * 3, 35),
+      timer: 1,
+      phase: Math.random() * 6,
+      hitFlash: 0,
+      name: bossCount % 2
+        ? "THE MOSS MUNCHER"
+        : "QUEEN STING"
+    };
+
+    bossBullets = [];
+    say(`BOSS ${bossCount}: ${boss.name}!`, 3);
+    burst(boss.x, boss.y, "#d0ff81", 25);
+  }
+
+  function spawnEnemy() {
+    const angle = Math.random() * Math.PI * 2;
+    const radius = 400 + Math.random() * 170;
+    const roll = Math.random();
+
+    const data = roll < 0.56
+      ? {
+          r: 13,
+          hp: 34 + wave * 2,
+          speed: 75 + wave * 2,
+          damage: 8,
+          color: "#e87953"
+        }
+      : roll < 0.84
+        ? {
+            r: 19,
+            hp: 80 + wave * 5,
+            speed: 43 + wave,
+            damage: 15,
+            color: "#a477c7"
+          }
+        : {
+            r: 12,
+            hp: 27 + wave * 2,
+            speed: 124 + wave * 2,
+            damage: 7,
+            color: "#e6bd43"
+          };
+
+    enemies.push({
+      ...data,
+      x: clamp(
+        p1.x + Math.cos(angle) * radius,
+        30,
+        WORLD.w - 30
+      ),
+      y: clamp(
+        p1.y + Math.sin(angle) * radius,
+        30,
+        WORLD.h - 30
+      ),
+      wobble: Math.random() * 6,
+      hitFlash: 0,
+      id: Math.random()
+    });
+  }
+
+  function burst(x, y, color, count) {
+    for (let i = 0; i < count; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const speed = 35 + Math.random() * 150;
+
+      particles.push({
+        x,
+        y,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        life: 0.3 + Math.random() * 0.4,
+        maxLife: 0.7,
+        color,
+        size: 2 + Math.random() * 4
+      });
+    }
+  }
+
+  function awardUpgrade() {
+    const choices = [
+      [
+        "Nail damage +8",
+        () => {
+          upgrades.nailDamage++;
+          p1.upgrades.damage++;
+        }
+      ],
+      [
+        "Faster attacks",
+        () => {
+          upgrades.fireRate++;
+          p1.upgrades.rate++;
+        }
+      ],
+      [
+        "Extra nail per shot",
+        () => {
+          upgrades.extraNails++;
+          p1.upgrades.extra++;
+        }
+      ],
+      [
+        "Stronger nail blast",
+        () => {
+          upgrades.blastPower++;
+          p1.upgrades.ability++;
+        }
+      ],
+      [
+        "Speed boost",
+        () => {
+          upgrades.speed++;
+          p1.speed += 14;
+        }
+      ],
+      [
+        "Him spin power +1",
+        () => {
+          upgrades.spinPower++;
+          if (p2) p2.upgrades.ability++;
+        }
+      ]
+    ];
+
+    const option =
+      choices[Math.floor(Math.random() * choices.length)];
+
+    option[1]();
+
+    if (p2 && Math.random() < 0.5) {
+      p2.upgrades.damage++;
+    }
+
+    say(`ABILITY UPGRADE: ${option[0]}!`, 3);
+  }
+
+  function damageTarget(target, damage) {
+    target.hp -= damage;
+    target.hitFlash = 0.1;
+
+    if (target === boss && target.hp <= 0) {
+      burst(boss.x, boss.y, "#d7ff70", 40);
+      boss = null;
+      p1.hp = Math.min(p1.maxHp, p1.hp + 25);
+      say("BOSS BONKED! +25 health!", 2.5);
+    } else if (target !== boss && target.hp <= 0) {
+      kills++;
+      burst(target.x, target.y, target.color, 12);
+
+      if (kills >= nextUpgrade) {
+        nextUpgrade += 5;
+        awardUpgrade();
+      } else {
+        say(
+          `Bonk! ${nextUpgrade - kills} until next upgrade`,
+          0.8
+        );
+      }
+    }
+  }
+
+  function updateSpin(player, dt) {
+    const spin = player.spin;
+    if (!spin) return;
+
+    spin.time += dt;
+    spin.distance +=
+      spin.speed * dt * spin.direction;
+
+    if (
+      spin.direction > 0 &&
+      spin.distance >= spin.maxDistance
+    ) {
+      spin.distance = spin.maxDistance;
+      spin.direction = -1;
+    }
+
+    spin.x =
+      player.x + spin.dx * spin.distance;
+    spin.y =
+      player.y + spin.dy * spin.distance;
+
+    if (spin.omega) {
+      spin.rapidTimer -= dt;
+
+      if (spin.rapidTimer <= 0) {
+        spin.rapidTimer = 0.055;
+
+        bullets.push({
+          x: spin.x,
+          y: spin.y,
+          vx: spin.dx * 900,
+          vy: spin.dy * 900,
+          life: 0.8,
+          r: 5,
+          damage:
+            17 + player.upgrades.damage * 4,
+          omega: true
+        });
+
+        burst(spin.x, spin.y, "#d875ff", 2);
+      }
+    }
+
+    for (const target of enemies.concat(
+      boss ? [boss] : []
+    )) {
+      if (
+        target.hp > 0 &&
+        !spin.hit.has(target) &&
+        dist(spin, target) <
+          target.r + (spin.omega ? 30 : 23)
+      ) {
+        spin.hit.add(target);
+
+        damageTarget(
+          target,
+          spin.omega
+            ? 90 + player.upgrades.ability * 20
+            : 55 + player.upgrades.ability * 14
+        );
+
+        burst(
+          spin.x,
+          spin.y,
+          spin.omega ? "#c85cff" : "#a9eaff",
+          10
+        );
+      }
+    }
+
+    if (
+      spin.distance <= 0 &&
+      spin.direction < 0
+    ) {
+      burst(
+        player.x,
+        player.y,
+        spin.omega ? "#c85cff" : "#a9eaff",
+        8
+      );
+      player.spin = null;
+    }
+  }
+
+  function movePlayer(
+    player,
+    dt,
+    controls,
+    isPlayerTwo = false
+  ) {
+    let mx = 0;
+    let my = 0;
+
+    if (keys.has(controls.up)) my--;
+    if (keys.has(controls.down)) my++;
+    if (keys.has(controls.left)) mx--;
+    if (keys.has(controls.right)) mx++;
+
+    const length = Math.hypot(mx, my) || 1;
+
+    if (mx || my) {
+      player.facing = Math.atan2(my, mx);
+    }
+
+    player.x = clamp(
+      player.x +
+        mx / length * player.speed * dt,
+      28,
+      WORLD.w - 28
+    );
+    player.y = clamp(
+      player.y +
+        my / length * player.speed * dt,
+      28,
+      WORLD.h - 28
+    );
+
+    if (isPlayerTwo) {
+      if (keys.has("numpad0")) {
+        firePlayerAttack(player, true);
+      }
+      if (keys.has("numpad1")) {
+        useAbility(player);
+      }
+      if (keys.has("numpad2")) {
+        jump(player);
+      }
+    } else {
+      const aim = aimAtMouse(player);
+      player.facing = Math.atan2(
+        aim.y - player.y,
+        aim.x - player.x
+      );
+
+      if (mouse.down) {
+        firePlayerAttack(player);
+      }
+    }
+
+    for (const key of [
+      "shotCooldown",
+      "abilityCooldown",
+      "jumpCooldown",
+      "invincible"
+    ]) {
+      player[key] = Math.max(
+        0,
+        player[key] - dt
+      );
+    }
+
+    player.jumpTime = Math.max(
+      0,
+      player.jumpTime - dt
+    );
+
+    updateSpin(player, dt);
+  }
+
+  function nearestPlayer(target) {
+    if (
+      p2 &&
+      dist(target, p2) < dist(target, p1)
+    ) {
+      return p2;
+    }
+    return p1;
+  }
+
+  function update(dt) {
+    if (state !== "playing") return;
+
+    elapsed += dt;
+    noticeTime = Math.max(0, noticeTime - dt);
+
+    if (elapsed >= 30 && !p1.sandwichForm) {
+      p1.sandwichForm = true;
+      say(
+        "TRANSFORMATION! Sandwhich became a real sandwich!",
+        3
+      );
+      burst(p1.x, p1.y, "#ffd887", 28);
+    }
+
+    if (elapsed >= 60 && !p1.crownHim) {
+      p1.crownHim = true;
+      say("HIM EVOLVED: CROWN HEDGEHOG!", 3);
+      burst(p1.x, p1.y, "#ffe46c", 30);
+    }
+
+    movePlayer(p1, dt, {
+      up: "w",
+      down: "s",
+      left: "a",
+      right: "d"
+    });
+
+    if (p2) {
+      movePlayer(p2, dt, {
+        up: "arrowup",
+        down: "arrowdown",
+        left: "arrowleft",
+        right: "arrowright"
+      }, true);
+    }
+
+    spawnTimer -= dt;
+    if (spawnTimer <= 0) {
+      if (enemies.length < 24) spawnEnemy();
+      spawnTimer = Math.max(
+        0.35,
+        1.15 - wave * 0.04
+      );
+    }
+
+    for (const e of enemies) {
+      e.wobble += dt * 7;
+      e.hitFlash =
+        Math.max(0, e.hitFlash - dt);
+
+      const target = nearestPlayer(e);
+      const dx = target.x - e.x;
+      const dy = target.y - e.y;
+      const d =
+        Math.hypot(dx, dy) || 1;
+
+      e.x += dx / d * e.speed * dt;
+      e.y += dy / d * e.speed * dt;
+
+      for (const player of [
+        p1,
+        ...(p2 ? [p2] : [])
+      ]) {
+        if (
+          dist(e, player) <
+            e.r + player.r &&
+          player.jumpTime < 0.24 &&
+          player.invincible <= 0
+        ) {
+          player.hp -= e.damage;
+          player.invincible = 0.7;
+          burst(
+            player.x,
+            player.y,
+            "#ff7881",
+            8
+          );
+
+          if (player.hp <= 0) {
+            player.hp = 0;
+
+            if (player === p2) {
+              p2 = null;
+            } else {
+              state = "gameover";
+            }
+          }
+        }
+      }
+    }
+
+    if (boss) {
+      boss.phase += dt;
+      boss.hitFlash =
+        Math.max(0, boss.hitFlash - dt);
+
+      const target = nearestPlayer(boss);
+      const tx =
+        target.x +
+        Math.sin(boss.phase * 1.3) * 110;
+      const ty =
+        target.y -
+        150 +
+        Math.sin(boss.phase * 0.8) * 40;
+      const dx = tx - boss.x;
+      const dy = ty - boss.y;
+      const d =
+        Math.hypot(dx, dy) || 1;
+
+      boss.x = clamp(
+        boss.x + dx / d * boss.speed * dt,
+        50,
+        WORLD.w - 50
+      );
+      boss.y = clamp(
+        boss.y + dy / d * boss.speed * dt,
+        50,
+        WORLD.h - 50
+      );
+
+      boss.timer -= dt;
+
+      if (boss.timer <= 0) {
+        const angle = Math.atan2(
+          target.y - boss.y,
+          target.x - boss.x
+        );
+
+        for (let i = -1; i <= 1; i++) {
+          const shotAngle =
+            angle + i * 0.22;
+
+          bossBullets.push({
+            x: boss.x,
+            y: boss.y,
+            vx: Math.cos(shotAngle) * 220,
+            vy: Math.sin(shotAngle) * 220,
+            r: 8,
+            life: 4
+          });
+        }
+
+        boss.timer = 1.15;
+      }
+    }
+
+    for (const bullet of bullets) {
+      bullet.x += bullet.vx * dt;
+      bullet.y += bullet.vy * dt;
+      bullet.life -= dt;
+
+      if (
+        boss &&
+        dist(bullet, boss) <
+          bullet.r + boss.r
+      ) {
+        damageTarget(boss, bullet.damage);
+        bullet.life = 0;
+        continue;
+      }
+
+      for (const enemy of enemies) {
+        if (
+          enemy.hp > 0 &&
+          dist(bullet, enemy) <
+            bullet.r + enemy.r
+        ) {
+          damageTarget(enemy, bullet.damage);
+          bullet.life = 0;
+          break;
+        }
+      }
+    }
+
+    bullets = bullets.filter(
+      bullet => bullet.life > 0
+    );
+    enemies = enemies.filter(
+      enemy => enemy.hp > 0
+    );
+
+    for (const bullet of bossBullets) {
+      bullet.x += bullet.vx * dt;
+      bullet.y += bullet.vy * dt;
+      bullet.life -= dt;
+
+      for (const player of [
+        p1,
+        ...(p2 ? [p2] : [])
+      ]) {
+        if (
+          dist(bullet, player) <
+            bullet.r + player.r &&
+          player.jumpTime < 0.24 &&
+          player.invincible <= 0
+        ) {
+          player.hp -= 12;
+          player.invincible = 0.55;
+          bullet.life = 0;
+
+          if (player.hp <= 0) {
+            player.hp = 0;
+
+            if (player === p2) {
+              p2 = null;
+            } else {
+              state = "gameover";
+            }
+          }
+        }
+      }
+    }
+
+    bossBullets = bossBullets.filter(
+      bullet => bullet.life > 0
+    );
+
+    for (const particle of particles) {
+      particle.x += particle.vx * dt;
+      particle.y += particle.vy * dt;
+      particle.vx *= 0.96;
+      particle.vy *= 0.96;
+      particle.life -= dt;
+    }
+
+    particles = particles.filter(
+      particle => particle.life > 0
+    );
+
+    const newWave =
+      1 + Math.floor(kills / 12);
+
+    if (newWave > wave) {
+      wave = newWave;
+      p1.hp =
+        Math.min(p1.maxHp, p1.hp + 12);
+      say(`Wave ${wave}!`, 1.5);
+    }
+  }
+
+  function drawFloor(camX = 0, camY = 0) {
+    ctx.fillStyle = "#81975b";
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.save();
+    ctx.translate(-camX, -camY);
+
+    for (let y = 0; y < WORLD.h; y += 84) {
+      ctx.fillStyle =
+        "rgba(228,225,164,.035)";
+      ctx.fillRect(0, y, WORLD.w, 40);
+    }
+
+    for (const mark of floorMarks) {
+      ctx.save();
+      ctx.translate(mark.x, mark.y);
+      ctx.rotate(mark.turn);
+      ctx.fillStyle =
+        "rgba(27,48,31,.1)";
+      ctx.beginPath();
+      ctx.ellipse(
+        0,
+        0,
+        mark.r * 1.8,
+        mark.r * 0.55,
+        0,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+      ctx.restore();
+    }
+
+    ctx.strokeStyle =
+      "rgba(39,53,33,.6)";
+    ctx.lineWidth = 12;
+    ctx.strokeRect(
+      0,
+      0,
+      WORLD.w,
+      WORLD.h
+    );
+
+    ctx.restore();
+  }
+
+  function drawHat(r, style) {
+    ctx.save();
+    ctx.translate(r * 0.4, -r * 0.7);
+    ctx.fillStyle = "#49362a";
+    ctx.strokeStyle = "#302a23";
+    ctx.lineWidth = 2;
+
+    if (style === "fedora") {
+      ctx.beginPath();
+      ctx.ellipse(
+        0, 0,
+        r * 0.62,
+        r * 0.15,
+        0, 0, Math.PI * 2
+      );
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.38, -r * 0.08);
+      ctx.quadraticCurveTo(
+        -r * 0.25,
+        -r * 0.63,
+        r * 0.22,
+        -r * 0.45
+      );
+      ctx.lineTo(r * 0.38, -r * 0.08);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#c98f56";
+      ctx.fillRect(
+        -r * 0.34,
+        -r * 0.2,
+        r * 0.68,
+        r * 0.09
+      );
+    } else if (style === "top") {
+      ctx.fillRect(
+        -r * 0.46,
+        -r * 0.67,
+        r * 0.92,
+        r * 0.58
+      );
+
+      ctx.beginPath();
+      ctx.ellipse(
+        0,
+        -r * 0.08,
+        r * 0.62,
+        r * 0.15,
+        0,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+
+      ctx.fillStyle = "#bf4148";
+      ctx.fillRect(
+        -r * 0.45,
+        -r * 0.22,
+        r * 0.9,
+        r * 0.1
+      );
+    } else if (style === "chef") {
+      ctx.fillStyle = "#fff7e6";
+      ctx.beginPath();
+      ctx.roundRect(
+        -r * 0.43,
+        -r * 0.3,
+        r * 0.86,
+        r * 0.3,
+        4
+      );
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(
+        -r * 0.2,
+        -r * 0.34,
+        r * 0.23,
+        Math.PI,
+        0
+      );
+      ctx.arc(
+        r * 0.2,
+        -r * 0.35,
+        r * 0.25,
+        Math.PI,
+        0
+      );
+      ctx.fill();
+    } else {
+      ctx.fillStyle = "#dd684d";
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.5, -r * 0.12);
+      ctx.lineTo(-r * 0.32, -r * 0.5);
+      ctx.lineTo(r * 0.3, -r * 0.45);
+      ctx.lineTo(r * 0.53, -r * 0.09);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#f4d15b";
+      ctx.fillRect(
+        -r * 0.42,
+        -r * 0.18,
+        r * 0.86,
+        r * 0.1
+      );
+    }
+
+    ctx.restore();
+  }
+
+  function drawSandwhich(
+    x,
+    y,
+    r,
+    evolved,
+    hatStyle,
+    facing = 0,
+    isP2 = false
+  ) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(facing);
+
+    const bob =
+      Math.sin(performance.now() / 120) * 1.3;
+
+    ctx.strokeStyle = "#392f27";
+    ctx.lineWidth = 3;
+    ctx.lineCap = "round";
+
+    for (let i = -1; i <= 1; i++) {
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.2, i * r * 0.3);
+      ctx.lineTo(
+        -r * 0.8,
+        i * r * 0.48 +
+          Math.sin(performance.now()/90+i)*2
+      );
+      ctx.moveTo(r * 0.1, i * r * 0.3);
+      ctx.lineTo(
+        r * 0.7,
+        i * r * 0.48 -
+          Math.sin(performance.now()/90+i)*2
+      );
+      ctx.stroke();
+    }
+
+    if (isP2) {
+      ctx.fillStyle = "#29477b";
+      ctx.beginPath();
+      ctx.ellipse(
+        -r * 0.1,
+        bob,
+        r * 0.85,
+        r * 0.67,
+        0,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+
+      ctx.fillStyle = "#3555a0";
+      for (let i = 0; i < 5; i++) {
+        ctx.beginPath();
+        ctx.moveTo(
+          -r * 0.25 - i * r * 0.17,
+          -r * 0.3 + bob
+        );
+        ctx.lineTo(
+          -r * 0.6 - i * r * 0.16,
+          -r * 0.85 + bob
+        );
+        ctx.lineTo(
+          -r * 0.1 - i * r * 0.16,
+          -r * 0.53 + bob
+        );
+        ctx.fill();
+      }
+
+      ctx.fillStyle = "#8bc9e8";
+      ctx.beginPath();
+      ctx.arc(
+        r * 0.5,
+        -r * 0.12 + bob,
+        r * 0.48,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+
+      ctx.fillStyle = "#fff7df";
+      ctx.beginPath();
+      ctx.ellipse(
+        r * 0.63,
+        -r * 0.2 + bob,
+        r * 0.2,
+        r * 0.28,
+        0,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+
+      ctx.fillStyle = "#22283b";
+      ctx.beginPath();
+      ctx.arc(
+        r * 0.71,
+        -r * 0.18 + bob,
+        r * 0.1,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+
+      if (elapsed >= 60) {
+        ctx.fillStyle = "#f3ce48";
+        ctx.beginPath();
+        ctx.moveTo(-r * 0.45, -r * 0.43 + bob);
+        ctx.lineTo(-r * 0.38, -r * 0.88 + bob);
+        ctx.lineTo(-r * 0.12, -r * 0.59 + bob);
+        ctx.lineTo(r * 0.02, -r * 0.97 + bob);
+        ctx.lineTo(r * 0.22, -r * 0.6 + bob);
+        ctx.lineTo(r * 0.45, -r * 0.86 + bob);
+        ctx.lineTo(r * 0.48, -r * 0.4 + bob);
+        ctx.closePath();
+        ctx.fill();
+      }
+    } else if (evolved) {
+      ctx.fillStyle = "#9c6036";
+      ctx.beginPath();
+      ctx.roundRect(
+        -r * 0.8,
+        -r * 0.58 + bob,
+        r * 1.55,
+        r * 1.16,
+        9
+      );
+      ctx.fill();
+
+      ctx.fillStyle = "#f1c77d";
+      ctx.beginPath();
+      ctx.roundRect(
+        -r * 0.67,
+        -r * 0.46 + bob,
+        r * 1.3,
+        r * 0.92,
+        8
+      );
+      ctx.fill();
+
+      ctx.fillStyle = "#5ba552";
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.66, -r * 0.17 + bob);
+      ctx.quadraticCurveTo(
+        0,
+        -r * 0.4 + bob,
+        r * 0.65,
+        -r * 0.16 + bob
+      );
+      ctx.lineTo(r * 0.65, r * 0.02 + bob);
+      ctx.quadraticCurveTo(
+        0,
+        -r * 0.1 + bob,
+        -r * 0.66,
+        r * 0.07 + bob
+      );
+      ctx.fill();
+
+      ctx.fillStyle = "#e65245";
+      ctx.beginPath();
+      ctx.ellipse(
+        -r * 0.12,
+        r * 0.12 + bob,
+        r * 0.52,
+        r * 0.16,
+        0,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+
+      ctx.fillStyle = "#fff8df";
+      ctx.beginPath();
+      ctx.arc(
+        r * 0.4,
+        -r * 0.23 + bob,
+        4,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+
+      ctx.fillStyle = "#292b24";
+      ctx.beginPath();
+      ctx.arc(
+        r * 0.43,
+        -r * 0.23 + bob,
+        2,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+
+      drawHat(r, hatStyle);
+    } else {
+      ctx.fillStyle = "#a85c3f";
+      ctx.beginPath();
+      ctx.roundRect(
+        -r * 0.9,
+        -r * 0.42 + bob,
+        r * 0.65,
+        r * 0.9,
+        4
+      );
+      ctx.fill();
+
+      ctx.fillStyle = "#5da45e";
+      ctx.beginPath();
+      ctx.ellipse(
+        -r * 0.12,
+        bob,
+        r * 0.82,
+        r * 0.66,
+        0,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+
+      ctx.fillStyle = "#9add79";
+      ctx.beginPath();
+      ctx.arc(
+        r * 0.53,
+        -r * 0.14 + bob,
+        r * 0.48,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+
+      ctx.strokeStyle = "#3e342c";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(
+        r * 0.45,
+        -r * 0.52 + bob
+      );
+      ctx.quadraticCurveTo(
+        r * 0.45,
+        -r * 1.05,
+        r * 0.77,
+        -r * 0.98
+      );
+      ctx.moveTo(
+        r * 0.72,
+        -r * 0.48 + bob
+      );
+      ctx.quadraticCurveTo(
+        r * 0.99,
+        -r * 0.91,
+        r * 1.13,
+        -r * 0.75
+      );
+      ctx.stroke();
+
+      ctx.fillStyle = "#fff8df";
+      ctx.beginPath();
+      ctx.arc(
+        r * 0.67,
+        -r * 0.2 + bob,
+        4,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+
+      ctx.fillStyle = "#292b24";
+      ctx.beginPath();
+      ctx.arc(
+        r * 0.73,
+        -r * 0.2 + bob,
+        2,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+
+      drawHat(r, hatStyle);
+    }
+
+    ctx.restore();
+  }
+
+  function drawHimwhich(x, y, r, facing = 0) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(facing);
+
+    ctx.fillStyle = "#392b78";
+    for (let i = 0; i < 6; i++) {
+      ctx.beginPath();
+      ctx.moveTo(
+        -r * 0.35 - i * r * 0.14,
+        -r * 0.2
+      );
+      ctx.lineTo(
+        -r * 0.55 - i * r * 0.14,
+        -r * 0.85
+      );
+      ctx.lineTo(
+        -r * 0.23 - i * r * 0.14,
+        -r * 0.5
+      );
+      ctx.fill();
+    }
+
+    ctx.fillStyle = "#5da45e";
+    ctx.beginPath();
+    ctx.ellipse(
+      -r * 0.12,
+      0,
+      r * 0.82,
+      r * 0.66,
+      0,
+      0,
+      Math.PI * 2
+    );
+    ctx.fill();
+
+    ctx.fillStyle = "#a85c3f";
+    ctx.beginPath();
+    ctx.roundRect(
+      -r * 0.5,
+      -r * 0.12,
+      r * 0.9,
+      r * 0.22,
+      5
+    );
+    ctx.fill();
+
+    ctx.fillStyle = "#f1c77d";
+    ctx.beginPath();
+    ctx.roundRect(
+      -r * 0.48,
+      r * 0.1,
+      r * 0.86,
+      r * 0.2,
+      5
+    );
+    ctx.fill();
+
+    ctx.fillStyle = "#8bc9e8";
+    ctx.beginPath();
+    ctx.arc(
+      r * 0.5,
+      -r * 0.12,
+      r * 0.48,
+      0,
+      Math.PI * 2
+    );
+    ctx.fill();
+
+    ctx.fillStyle = "#fff7df";
+    ctx.beginPath();
+    ctx.ellipse(
+      r * 0.62,
+      -r * 0.2,
+      r * 0.18,
+      r * 0.25,
+      0,
+      0,
+      Math.PI * 2
+    );
+    ctx.fill();
+
+    ctx.fillStyle = "#292b24";
+    ctx.beginPath();
+    ctx.arc(
+      r * 0.69,
+      -r * 0.18,
+      r * 0.09,
+      0,
+      Math.PI * 2
+    );
+    ctx.fill();
+
+    ctx.strokeStyle = "#d875ff";
+    ctx.lineWidth = 3;
+    ctx.shadowColor = "#c85cff";
+    ctx.shadowBlur = 15;
+    ctx.beginPath();
+    ctx.ellipse(
+      0,
+      0,
+      r * 1.05,
+      r * 0.85,
+      0,
+      0,
+      Math.PI * 2
+    );
+    ctx.stroke();
+
+    ctx.fillStyle = "#f3ce48";
+    ctx.beginPath();
+    ctx.moveTo(-r * 0.25, -r * 0.55);
+    ctx.lineTo(-r * 0.18, -r * 0.9);
+    ctx.lineTo(0, -r * 0.68);
+    ctx.lineTo(r * 0.13, -r * 0.96);
+    ctx.lineTo(r * 0.28, -r * 0.55);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  function drawPlayer(player, cam) {
+    const sx = player.x - cam.x;
+    const sy = player.y - cam.y;
+    const jumping = player.jumpTime > 0;
+    const jumpHeight = jumping
+      ? Math.sin(
+          (1 - player.jumpTime / 0.62) *
+          Math.PI
+        ) * 64
+      : 0;
+
+    ctx.fillStyle =
+      "rgba(20,25,18,.27)";
+    ctx.beginPath();
+    ctx.ellipse(
+      sx,
+      sy + 8,
+      19,
+      8,
+      0,
+      0,
+      Math.PI * 2
+    );
+    ctx.fill();
+
+    if (
+      player.invincible <= 0 ||
+      Math.floor(player.invincible * 18) % 2 === 0
+    ) {
+      if (player.kind === "himwhich") {
+        drawHimwhich(
+          sx,
+          sy - jumpHeight,
+          player.r + 2,
+          player.facing
+        );
+      } else {
+        drawSandwhich(
+          sx,
+          sy - jumpHeight,
+          player.r,
+          player === p1 && elapsed >= 30,
+          hats[hatIndex].style,
+          player.facing,
+          player.kind === "him"
+        );
+      }
+    }
+
+    if (player.spin) {
+      const spin = player.spin;
+
+      ctx.save();
+      ctx.translate(
+        spin.x - cam.x,
+        spin.y - cam.y
+      );
+      ctx.rotate(
+        spin.angle + spin.time * 20
+      );
+
+      ctx.shadowColor =
+        spin.omega ? "#c85cff" : "#8ee5ff";
+      ctx.shadowBlur =
+        spin.omega ? 28 : 18;
+      ctx.fillStyle =
+        spin.omega ? "#a832e8" : "#86d9f3";
+
+      ctx.beginPath();
+      ctx.arc(
+        0,
+        0,
+        spin.omega ? 25 : 20,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+
+      ctx.strokeStyle =
+        spin.omega ? "#f5c5ff" : "#fff";
+      ctx.lineWidth =
+        spin.omega ? 7 : 5;
+
+      ctx.beginPath();
+      ctx.arc(
+        0,
+        0,
+        spin.omega ? 17 : 13,
+        0.3,
+        Math.PI * 1.8
+      );
+      ctx.stroke();
+
+      ctx.restore();
+    }
+  }
+
+  function drawMenuButton(
+    x,
+    y,
+    w,
+    h,
+    text,
+    action,
+    active = false
+  ) {
+    ctx.fillStyle =
+      active ? "#778e4c" : "#414837";
+    ctx.strokeStyle =
+      active ? "#e1db9f" : "#878667";
+    ctx.lineWidth = 2;
+
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, 10);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = "#fff3d4";
+    ctx.font = "bold 18px system-ui";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(
+      text,
+      x + w / 2,
+      y + h / 2
+    );
+    ctx.textBaseline = "alphabetic";
+
+    menuButtons.push({
+      x,
+      y,
+      w,
+      h,
+      action
+    });
+  }
+
+  function drawMenu() {
+    menuButtons = [];
+    drawFloor();
+
+    ctx.fillStyle =
+      "rgba(17,23,18,.72)";
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#c8f49a";
+    ctx.font = "bold 55px system-ui";
+    ctx.fillText(
+      "SANDWHICH & HIM",
+      W / 2,
+      92
+    );
+
+    ctx.fillStyle = "#fff0b0";
+    ctx.font = "bold 20px system-ui";
+    ctx.fillText(
+      "GARDEN HEROES",
+      W / 2,
+      126
+    );
+
+    drawSandwhich(
+      W / 2 - 72,
+      225,
+      35,
+      false,
+      hats[hatIndex].style,
+      0,
+      false
+    );
+
+    drawSandwhich(
+      W / 2 + 80,
+      225,
+      35,
+      false,
+      "",
+      0,
+      true
+    );
+
+    ctx.fillStyle = "#fff3d4";
+    ctx.font = "14px system-ui";
+    ctx.fillText(
+      "SANDWHICH",
+      W / 2 - 72,
+      275
+    );
+    ctx.fillText(
+      "HIM THE HEDGEHOG",
+      W / 2 + 80,
+      275
+    );
+
+    drawMenuButton(
+      W / 2 - 185,
+      315,
+      370,
+      50,
+      `Hat: ${hats[hatIndex].name}  (← / →)`,
+      () => {},
+      true
+    );
+
+    drawMenuButton(
+      W / 2 - 185,
+      380,
+      370,
+      50,
+      `Two players: ${twoPlayer ? "ON" : "OFF"}  (press 2)`,
+      () => {
+        twoPlayer = !twoPlayer;
+      }
+    );
+
+    drawMenuButton(
+      W / 2 - 170,
+      460,
+      160,
+      52,
+      "PLAY",
+      startGame,
+      true
+    );
+
+    drawMenuButton(
+      W / 2 + 10,
+      460,
+      160,
+      52,
+      "HOW TO PLAY",
+      () => say(
+        "P1: WASD + mouse. P2: arrows + numpad. Bonks unlock upgrades!",
+        5
+      )
+    );
+
+    ctx.fillStyle = "#ece7cf";
+    ctx.font = "13px system-ui";
+    ctx.fillText(
+      "Every 5 bonks: a random ability upgrade!",
+      W / 2,
+      545
+    );
+    ctx.fillText(
+      "After 30 seconds Sandwhich transforms. After 60 seconds Him gets his crown.",
+      W / 2,
+      570
+    );
+    ctx.fillText(
+      "Press F to fuse; P summons a boss; Enter starts the game.",
+      W / 2,
+      594
+    );
+  }
+
+  function drawGame() {
+    const cam = getCamera();
+    drawFloor(cam.x, cam.y);
+
+    ctx.save();
+    ctx.translate(-cam.x, -cam.y);
+
+    for (const bullet of bullets) {
+      ctx.save();
+      ctx.translate(bullet.x, bullet.y);
+      ctx.rotate(
+        Math.atan2(
+          bullet.vy,
+          bullet.vx
+        )
+      );
+
+      ctx.fillStyle =
+        bullet.omega ? "#d875ff" : "#fff0a8";
+      ctx.shadowColor =
+        bullet.omega ? "#c85cff" : "#fff0a8";
+      ctx.shadowBlur =
+        bullet.omega ? 14 : 8;
+
+      ctx.fillRect(
+        -9,
+        -2.5,
+        18,
+        5
+      );
+
+      ctx.restore();
+    }
+
+    for (const bullet of bossBullets) {
+      ctx.fillStyle = "#ff8067";
+      ctx.shadowColor = "#ff735e";
+      ctx.shadowBlur = 10;
+
+      ctx.beginPath();
+      ctx.arc(
+        bullet.x,
+        bullet.y,
+        bullet.r,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+
+      ctx.shadowBlur = 0;
+    }
+
+    for (const enemy of enemies) {
+      ctx.fillStyle =
+        "rgba(20,25,18,.25)";
+      ctx.beginPath();
+      ctx.ellipse(
+        enemy.x,
+        enemy.y + 8,
+        enemy.r * 1.1,
+        enemy.r * 0.4,
+        0,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+
+      ctx.fillStyle =
+        enemy.hitFlash > 0
+          ? "#fff"
+          : enemy.color;
+
+      ctx.beginPath();
+      ctx.arc(
+        enemy.x,
+        enemy.y,
+        enemy.r,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+
+      ctx.fillStyle = "#fff8df";
+      ctx.beginPath();
+      ctx.arc(
+        enemy.x + 4,
+        enemy.y - 3,
+        3,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+
+      ctx.fillStyle = "#292b24";
+      ctx.beginPath();
+      ctx.arc(
+        enemy.x + 5,
+        enemy.y - 3,
+        1.5,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+    }
+
+    if (boss) {
+      ctx.fillStyle =
+        boss.hitFlash > 0
+          ? "#fff"
+          : "#83a842";
+
+      ctx.beginPath();
+      ctx.arc(
+        boss.x,
+        boss.y,
+        boss.r,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+
+      ctx.fillStyle = "#292b24";
+      ctx.beginPath();
+      ctx.arc(
+        boss.x - 10,
+        boss.y - 5,
+        5,
+        0,
+        Math.PI * 2
+      );
+      ctx.arc(
+        boss.x + 12,
+        boss.y - 5,
+        5,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+    }
+
+    for (const particle of particles) {
+      ctx.globalAlpha =
+        Math.max(
+          0,
+          particle.life /
+            particle.maxLife
+        );
+
+      ctx.fillStyle =
+        particle.color;
+      ctx.beginPath();
+      ctx.arc(
+        particle.x,
+        particle.y,
+        particle.size,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+
+    ctx.restore();
+
+    drawPlayer(p1, cam);
+    if (p2) drawPlayer(p2, cam);
+
+    ctx.fillStyle =
+      "rgba(24,29,23,.88)";
+    ctx.beginPath();
+    ctx.roundRect(
+      15,
+      15,
+      275,
+      87,
+      12
+    );
+    ctx.fill();
+
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#fff3d4";
+    ctx.font =
+      "bold 16px system-ui";
+
+    ctx.fillText(
+      elapsed >= 30
+        ? "SANDWHICH THE SANDWICH"
+        : p1.kind === "himwhich"
+          ? "HIMWHICH"
+          : "SANDWHICH",
+      29,
+      40
+    );
+
+    drawHealth(p1, 29, 51, 230);
+
+    if (p2) {
+      ctx.fillStyle =
+        "rgba(24,29,23,.85)";
+      ctx.beginPath();
+      ctx.roundRect(
+        15,
+        110,
+        220,
+        67,
+        10
+      );
+      ctx.fill();
+
+      ctx.fillStyle = "#fff3d4";
+      ctx.font =
+        "bold 14px system-ui";
+
+      ctx.fillText(
+        elapsed >= 60
+          ? "CROWN HEDGEHOG"
+          : "HIM",
+        29,
+        133
+      );
+
+      drawHealth(p2, 29, 143, 180);
+    }
+
+    ctx.textAlign = "right";
+    ctx.fillStyle = "#fff3d4";
+    ctx.font =
+      "bold 15px system-ui";
+
+    ctx.fillText(
+      `WAVE ${wave} · BONKS ${kills}`,
+      W - 20,
+      29
+    );
+
+    ctx.font =
+      "13px system-ui";
+
+    ctx.fillText(
+      `UPGRADE IN ${Math.max(
+        0,
+        nextUpgrade - kills
+      )} BONKS`,
+      W - 20,
+      51
+    );
+
+    ctx.fillText(
+      `EVOLUTION ${Math.min(
+        100,
+        Math.floor(elapsed / 60 * 100)
+      )}%`,
+      W - 20,
+      72
+    );
+
+    ctx.fillText(
+      "F: FUSE · P: BOSS · E: NAIL BLAST",
+      W - 20,
+      93
+    );
+
+    if (boss) {
+      const barWidth = 320;
+      const barX = (W - barWidth) / 2;
+      const barY = 20;
+
+      ctx.fillStyle =
+        "rgba(20,24,20,.9)";
+      ctx.beginPath();
+      ctx.roundRect(
+        barX - 10,
+        barY - 9,
+        barWidth + 20,
+        47,
+        9
+      );
+      ctx.fill();
+
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#fff3d4";
+      ctx.font =
+        "bold 12px system-ui";
+
+      ctx.fillText(
+        `BOSS ${bossCount}: ${boss.name}`,
+        W / 2,
+        barY + 5
+      );
+
+      ctx.fillStyle = "#513a38";
+      ctx.fillRect(
+        barX,
+        barY + 14,
+        barWidth,
+        15
+      );
+
+      ctx.fillStyle = "#e96662";
+      ctx.fillRect(
+        barX,
+        barY + 14,
+        barWidth *
+          Math.max(
+            0,
+            boss.hp / boss.maxHp
+          ),
+        15
+      );
+    }
+
+    if (noticeTime > 0) {
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#fff2b7";
+      ctx.font =
+        "bold 21px system-ui";
+      ctx.shadowColor = "#1c2119";
+      ctx.shadowBlur = 7;
+      ctx.fillText(
+        notice,
+        W / 2,
+        boss ? 105 : 130
+      );
+      ctx.shadowBlur = 0;
+    }
+  }
+
+  function drawHealth(player, x, y, width) {
+    ctx.fillStyle = "#42483a";
+    ctx.beginPath();
+    ctx.roundRect(
+      x,
+      y,
+      width,
+      12,
+      6
+    );
+    ctx.fill();
+
+    ctx.fillStyle =
+      player.hp > 35
+        ? "#83e488"
+        : "#ff6874";
+
+    ctx.beginPath();
+    ctx.roundRect(
+      x,
+      y,
+      width *
+        (player.hp / player.maxHp),
+      12,
+      6
+    );
+    ctx.fill();
+  }
+
+  function drawGameOver() {
+    drawFloor();
+
+    ctx.fillStyle =
+      "rgba(17,23,18,.78)";
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#ff9b82";
+    ctx.font =
+      "bold 60px system-ui";
+    ctx.fillText(
+      "SQUISHED!",
+      W / 2,
+      H / 2 - 40
+    );
+
+    ctx.fillStyle = "#fff0b0";
+    ctx.font =
+      "20px system-ui";
+    ctx.fillText(
+      `Critters bonked: ${kills} · Upgrades earned: ${Math.floor(kills / 5)}`,
+      W / 2,
+      H / 2 + 5
+    );
+
+    ctx.fillStyle = "#fff3d4";
+    ctx.font =
+      "16px system-ui";
+    ctx.fillText(
+      "Press Enter to return to the menu",
+      W / 2,
+      H / 2 + 47
+    );
+  }
+
+  function draw() {
+    if (state === "menu") {
+      drawMenu();
+    } else if (state === "gameover") {
+      drawGameOver();
+    } else {
+      drawGame();
+    }
+  }
+
+  canvas.addEventListener(
+    "pointermove",
+    event => {
+      const rect =
+        canvas.getBoundingClientRect();
+
+      mouse.x =
+        (event.clientX - rect.left) *
+        W / rect.width;
+      mouse.y =
+        (event.clientY - rect.top) *
+        H / rect.height;
+    }
+  );
+
+  canvas.addEventListener(
+    "pointerdown",
+    event => {
+      if (state === "menu") {
+        const rect =
+          canvas.getBoundingClientRect();
+
+        const x =
+          (event.clientX - rect.left) *
+          W / rect.width;
+        const y =
+          (event.clientY - rect.top) *
+          H / rect.height;
+
+        const button =
+          menuButtons.find(
+            item =>
+              x >= item.x &&
+              x <= item.x + item.w &&
+              y >= item.y &&
+              y <= item.y + item.h
+          );
+
+        if (button) button.action();
+      } else if (state === "playing") {
+        mouse.down = true;
+        canvas.setPointerCapture(
+          event.pointerId
+        );
+      }
+    }
+  );
+
+  canvas.addEventListener(
+    "pointerup",
+    () => {
+      mouse.down = false;
+    }
+  );
+
+  canvas.addEventListener(
+    "pointerleave",
+    () => {
+      mouse.down = false;
+    }
+  );
+
+  window.addEventListener(
+    "keydown",
+    event => {
+      const key =
+        event.key.toLowerCase();
+
+      if (
+        [
+          "arrowup",
+          "arrowdown",
+          "arrowleft",
+          "arrowright",
+          " "
+        ].includes(key)
+      ) {
+        event.preventDefault();
+      }
+
+      if (state === "menu") {
+        if (key === "arrowleft") {
+          hatIndex =
+            (hatIndex + hats.length - 1) %
+            hats.length;
+        }
+
+        if (key === "arrowright") {
+          hatIndex =
+            (hatIndex + 1) %
+            hats.length;
+        }
+
+        if (key === "2") {
+          twoPlayer = !twoPlayer;
+        }
+
+        if (key === "enter") {
+          startGame();
+        }
+
+        return;
+      }
+
+      if (state === "gameover") {
+        if (key === "enter") {
+          state = "menu";
+        }
+        return;
+      }
+
+      if (
+        state === "playing" &&
+        !event.repeat
+      ) {
+        if (key === "p") summonBoss();
+
+        if (key === "1") {
+          p1.kind =
+            p1.kind === "sandwhich"
+              ? "him"
+              : p1.kind === "him"
+                ? "sandwhich"
+                : p1.kind;
+        }
+
+        if (key === "f") {
+          toggleFusion();
+        }
+
+        if (key === "e") {
+          useAbility(p1);
+        }
+
+        if (
+          key === " " &&
+          p1.kind === "sandwhich"
+        ) {
+          jump(p1);
+        }
+      }
+
+      keys.add(key);
+    }
+  );
+
+  window.addEventListener(
+    "keyup",
+    event => {
+      keys.delete(
+        event.key.toLowerCase()
+      );
+    }
+  );
+
+  window.addEventListener(
+    "blur",
+    () => {
+      keys.clear();
+      mouse.down = false;
+    }
+  );
+
+  function loop(now) {
+    const dt =
+      Math.min(
+        0.033,
+        (now - (lastTime || now)) /
+          1000
+      );
+
+    lastTime = now;
+
+    if (state === "playing") {
+      update(dt);
+    }
+
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

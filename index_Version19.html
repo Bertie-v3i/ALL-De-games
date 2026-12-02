@@ -1,0 +1,905 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TINSHOT: Scrap Arena</title>
+<style>
+*{box-sizing:border-box}
+body{
+  margin:0;min-height:100vh;display:grid;place-items:center;
+  background:#111519;color:#e8dfc7;font:14px monospace
+}
+main{width:min(96vw,960px)}
+h1{margin:0 0 8px;color:#f0c879;font-size:20px;letter-spacing:3px}
+p{margin:6px 0 12px;color:#b7c1b6}
+#frame{
+  position:relative;border:5px solid #494b43;background:#17191a;
+  box-shadow:0 0 0 3px #090b0c,0 16px 50px #000a
+}
+canvas{display:block;width:100%;image-rendering:pixelated;cursor:crosshair}
+#hud{
+  position:absolute;z-index:2;top:9px;left:10px;right:10px;
+  display:flex;justify-content:space-between;gap:8px;
+  text-shadow:2px 2px #111;pointer-events:none
+}
+#toast{
+  position:absolute;z-index:2;top:32px;width:100%;text-align:center;
+  color:#ffe58a;text-shadow:2px 2px #111;pointer-events:none
+}
+#damage{position:absolute;z-index:2;inset:0;border:0 solid #ef6048;pointer-events:none}
+#message{
+  position:absolute;z-index:3;inset:0;display:none;place-items:center;
+  text-align:center;color:#f5d992;font-weight:bold;font-size:18px;
+  line-height:1.7;text-shadow:2px 2px #111;background:#0005
+}
+#message span{color:#e8dfc7;font-size:12px}
+#menu{
+  position:absolute;z-index:5;inset:0;display:grid;place-items:center;
+  background:#101518ef;text-align:center
+}
+#menuPanel{
+  width:min(85%,320px);padding:18px;border:2px solid #8e815e;
+  background:#252724;box-shadow:5px 5px #090b0c
+}
+#menu h2{margin:0 0 14px;color:#f0c879;letter-spacing:3px}
+#menu label{display:block;margin:12px 0 5px;color:#b7c1b6;text-align:left}
+#menu input,#menu button{
+  width:100%;min-height:34px;border:2px solid #77725d;border-radius:0;
+  background:#17191a;color:#e8dfc7;font:inherit;padding:6px
+}
+#menu input[type=color]{height:42px;padding:3px}
+#menu button{
+  margin-top:16px;background:#71553b;color:#fff0c1;cursor:pointer;
+  font-weight:bold
+}
+#menu button:hover{background:#947044}
+</style>
+</head>
+<body>
+<main>
+<h1>TINSHOT: SCRAP ARENA</h1>
+<p>WASD move · Mouse aim/fire · Space jump · E bomb · F knife · 1–4 weapons · 9 spawn robot</p>
+
+<div id="frame">
+<canvas id="game" width="320" height="180"></canvas>
+
+<div id="menu">
+  <div id="menuPanel">
+    <h2>TINSHOT</h2>
+    <div>SCRAP ARENA</div>
+
+    <label for="pilotName">Pilot name</label>
+    <input id="pilotName" maxlength="16" value="PILOT">
+
+    <label for="gunColor">Gun color</label>
+    <input id="gunColor" type="color" value="#9c6d49">
+
+    <button id="startButton">START GAME</button>
+  </div>
+</div>
+
+<div id="hud">
+  <span id="stats"></span>
+  <span id="weapon"></span>
+  <span id="status">MAIN MENU</span>
+</div>
+<div id="toast"></div>
+<div id="damage"></div>
+<div id="message"></div>
+</div>
+</main>
+
+<script>
+(() => {
+const canvas = document.querySelector("#game");
+const ctx = canvas.getContext("2d");
+ctx.imageSmoothingEnabled = false;
+
+const W = canvas.width;
+const H = canvas.height;
+const FOV = Math.PI / 2.8;
+
+const map = [
+  "################",
+  "#..............#",
+  "#..##......##..#",
+  "#..............#",
+  "#....#....#....#",
+  "#..............#",
+  "#..#........#..#",
+  "#..............#",
+  "#......##......#",
+  "#..............#",
+  "#..#........#..#",
+  "#..............#",
+  "#....#....#....#",
+  "#..............#",
+  "#..............#",
+  "################"
+];
+
+const keys = {};
+const enemies = [];
+const bombs = [];
+const rockets = [];
+const explosions = [];
+const blood = [];
+
+const player = {
+  x:2.5,y:2.5,angle:0,hp:100,maxHp:100,bombs:3
+};
+
+const spawns = [
+  [12.5,2.5],[12.5,12.5],[4.5,11.5],
+  [8.5,5.5],[6.5,13.5],[3.5,7.5]
+];
+
+const enemyTypes = {
+  crawler:{
+    hp:2,speed:.052,damage:5,size:.72,
+    color:"#78a882",eye:"#76c98a",xp:10
+  },
+  glitch:{
+    hp:3,speed:.032,damage:9,size:1,
+    color:"#88928b",eye:"#ef6048",xp:20
+  },
+  brute:{
+    hp:7,speed:.018,damage:18,size:1.32,
+    color:"#8e7a63",eye:"#ffad50",xp:35
+  },
+  boss:{
+    hp:40,speed:.014,damage:22,size:1.8,
+    color:"#92734f",eye:"#ffe064",xp:150
+  }
+};
+
+const weapons = [
+  {name:"PISTOL",level:1,delay:330},
+  {name:"RPG",level:2,delay:700},
+  {name:"MINIGUN",level:3,delay:95},
+  {name:"LASER",level:4,delay:420}
+];
+
+let playerName = localStorage.getItem("tinshot-name") || "PILOT";
+let gunColor = localStorage.getItem("tinshot-color") || "#9c6d49";
+
+let level=1;
+let xp=0;
+let nextXP=40;
+let score=0;
+let weapon=0;
+let gameStarted=false;
+let playing=false;
+let firing=false;
+let godMode=false;
+let lastFrame=0;
+let lastShot=0;
+let jumpHeight=0;
+let jumpVelocity=0;
+let muzzle=0;
+let hitFlash=0;
+let knifeTimer=0;
+let laserTimer=0;
+let toastTimer=0;
+let animationFrame=0;
+let bossCooldown=0;
+
+function wall(x,y){
+  const row=map[Math.floor(y)];
+  return !row || row[Math.floor(x)]!==".";
+}
+
+function wrap(a){
+  while(a>Math.PI)a-=Math.PI*2;
+  while(a<-Math.PI)a+=Math.PI*2;
+  return a;
+}
+
+function move(dx,dy){
+  const radius=.18;
+  if(!wall(player.x+dx+Math.sign(dx)*radius,player.y))
+    player.x+=dx;
+  if(!wall(player.x,player.y+dy+Math.sign(dy)*radius))
+    player.y+=dy;
+}
+
+function ray(angle){
+  const dx=Math.cos(angle);
+  const dy=Math.sin(angle);
+  let d=0;
+  while(d<24){
+    d+=.035;
+    if(wall(player.x+dx*d,player.y+dy*d))break;
+  }
+  return d*Math.cos(angle-player.angle);
+}
+
+function toast(text){
+  toastTimer=1600;
+  document.querySelector("#toast").textContent=text;
+}
+
+function hud(){
+  document.querySelector("#stats").textContent =
+    `${playerName} · ${godMode?"GOD MODE":`LV ${level} · XP ${xp}/${nextXP}`} · HP ${godMode?"∞":player.hp} · BOMBS ${godMode?"∞":player.bombs} · KOs ${score}`;
+  document.querySelector("#weapon").textContent=weapons[weapon].name;
+}
+
+function addEnemy(x,y,type){
+  type ||= level>=9 && Math.random()<.25 ? "brute" :
+    level>=3 && Math.random()<.35 ? "crawler" : "glitch";
+
+  const stats=enemyTypes[type];
+
+  enemies.push({
+    x,y,type,hp:stats.hp,maxHp:stats.hp,flash:0,
+    attack:0,faceX:-1,faceY:0,
+    summon:5000+Math.random()*4000
+  });
+}
+
+function spawnEnemy(){
+  const p=spawns[(score*2+enemies.length)%spawns.length];
+  addEnemy(p[0],p[1]);
+}
+
+spawns.slice(0,4).forEach((p,i)=>
+  addEnemy(p[0],p[1],i%2?"glitch":"crawler")
+);
+
+function earnXP(amount){
+  xp+=amount;
+
+  while(xp>=nextXP){
+    xp-=nextXP;
+    level++;
+    nextXP=level*40;
+    player.maxHp+=10;
+    player.hp=Math.min(player.maxHp,player.hp+25);
+    player.bombs++;
+    toast(`LEVEL ${level}! HEALED · +1 BOMB`);
+  }
+
+  hud();
+}
+
+function defeat(enemy,backstab=false){
+  const index=enemies.indexOf(enemy);
+  if(index<0)return;
+
+  enemies.splice(index,1);
+  score++;
+  earnXP(enemyTypes[enemy.type].xp);
+
+  if(backstab){
+    player.bombs++;
+    toast("BACKSTAB! BOMB DROPPED");
+  }
+
+  spawnEnemy();
+  hud();
+}
+
+function hurtEnemy(enemy,amount){
+  enemy.hp-=amount;
+  enemy.flash=7;
+
+  for(let i=0;i<4;i++){
+    blood.push({
+      x:enemy.x,y:enemy.y,
+      angle:Math.random()*Math.PI*2,
+      speed:.018+Math.random()*.022,
+      life:350+Math.random()*250
+    });
+  }
+
+  if(enemy.hp<=0)defeat(enemy);
+}
+
+function aimedEnemy(angleLimit=.09){
+  const wallDistance=ray(player.angle);
+  let chosen=null;
+  let closest=Infinity;
+
+  for(const enemy of enemies){
+    const dx=enemy.x-player.x;
+    const dy=enemy.y-player.y;
+    const d=Math.hypot(dx,dy);
+    const angle=Math.abs(wrap(Math.atan2(dy,dx)-player.angle));
+
+    if(angle<angleLimit && d<wallDistance+.2 && d<closest){
+      chosen=enemy;
+      closest=d;
+    }
+  }
+
+  return chosen;
+}
+
+function shoot(now){
+  if(!playing || now-lastShot<weapons[weapon].delay)return;
+
+  const gun=weapons[weapon];
+
+  if(!godMode && level<gun.level){
+    toast(`${gun.name} UNLOCKS AT LEVEL ${gun.level}`);
+    lastShot=now;
+    return;
+  }
+
+  lastShot=now;
+  muzzle=7;
+
+  if(weapon===0){
+    const target=aimedEnemy(.085);
+    if(target)hurtEnemy(target,1);
+  }
+
+  if(weapon===1){
+    rockets.push({
+      x:player.x,y:player.y,
+      vx:Math.cos(player.angle)*.13,
+      vy:Math.sin(player.angle)*.13,
+      life:45
+    });
+  }
+
+  if(weapon===2){
+    const target=aimedEnemy(.12);
+    if(target)hurtEnemy(target,1);
+  }
+
+  if(weapon===3){
+    laserTimer=8;
+    const target=aimedEnemy(.065);
+    if(target)hurtEnemy(target,3);
+  }
+}
+
+function throwBomb(){
+  if(!playing || (!godMode && player.bombs<=0))return;
+
+  if(!godMode)player.bombs--;
+
+  bombs.push({
+    x:player.x,y:player.y,
+    vx:Math.cos(player.angle)*.085,
+    vy:Math.sin(player.angle)*.085,
+    life:65
+  });
+
+  hud();
+}
+
+function explode(x,y,radius,damage){
+  explosions.push({x,y,radius,life:18,maxLife:18});
+
+  for(const enemy of [...enemies]){
+    const d=Math.hypot(enemy.x-x,enemy.y-y);
+    if(d<radius){
+      hurtEnemy(enemy,Math.max(1,Math.ceil(damage*(1-d/radius))));
+    }
+  }
+}
+
+function knife(){
+  if(!playing || knifeTimer>0)return;
+
+  knifeTimer=18;
+  let target=null;
+  let closest=Infinity;
+
+  for(const enemy of enemies){
+    const dx=enemy.x-player.x;
+    const dy=enemy.y-player.y;
+    const d=Math.hypot(dx,dy);
+    const angle=Math.abs(wrap(Math.atan2(dy,dx)-player.angle));
+
+    if(d<1.35 && angle<.85 && d<closest){
+      target=enemy;
+      closest=d;
+    }
+  }
+
+  if(!target){
+    toast("KNIFE: GET CLOSER");
+    return;
+  }
+
+  const px=player.x-target.x;
+  const py=player.y-target.y;
+  const behind=px*target.faceX+py*target.faceY;
+
+  if(behind<-.15)defeat(target,true);
+  else{
+    hurtEnemy(target,2);
+    toast("FRONT STAB");
+  }
+}
+
+function jump(){
+  if(playing && jumpHeight===0)jumpVelocity=1.8;
+}
+
+function damagePlayer(amount){
+  if(godMode || !playing)return;
+
+  player.hp=Math.max(0,player.hp-amount);
+  hitFlash=8;
+  hud();
+
+  if(player.hp<=0){
+    playing=false;
+    firing=false;
+    document.exitPointerLock?.();
+    const message=document.querySelector("#message");
+    message.style.display="grid";
+    message.innerHTML="SYSTEM SHUTDOWN<br><span>Reload the page to try again</span>";
+  }
+}
+
+function summonBoss(){
+  if(
+    level<9 ||
+    bossCooldown>0 ||
+    enemies.some(e=>e.type==="boss")
+  )return;
+
+  const point=spawns.reduce((far,current)=>{
+    const a=Math.hypot(current[0]-player.x,current[1]-player.y);
+    const b=Math.hypot(far[0]-player.x,far[1]-player.y);
+    return a>b?current:far;
+  });
+
+  addEnemy(point[0],point[1],"boss");
+  bossCooldown=20000;
+  toast("THE SCRAP TITAN HAS BEEN SUMMONED!");
+}
+
+function update(dt,now){
+  bossCooldown=Math.max(0,bossCooldown-dt);
+
+  const speed=.0032*dt;
+  const forward=(keys.w?1:0)-(keys.s?1:0);
+  const side=(keys.d?1:0)-(keys.a?1:0);
+
+  if(playing){
+    move(
+      Math.cos(player.angle)*forward*speed+
+      Math.cos(player.angle+Math.PI/2)*side*speed,
+      Math.sin(player.angle)*forward*speed+
+      Math.sin(player.angle+Math.PI/2)*side*speed
+    );
+
+    if(firing && weapon===2)shoot(now);
+  }
+
+  if(jumpHeight>0 || jumpVelocity>0){
+    jumpHeight+=jumpVelocity*dt/16;
+    jumpVelocity-=.11*dt/16;
+
+    if(jumpHeight<0){
+      jumpHeight=0;
+      jumpVelocity=0;
+    }
+  }
+
+  for(let i=bombs.length-1;i>=0;i--){
+    const b=bombs[i];
+    const nx=b.x+b.vx*dt/16;
+    const ny=b.y+b.vy*dt/16;
+
+    if(!wall(nx,b.y))b.x=nx;else b.vx*=-.25;
+    if(!wall(b.x,ny))b.y=ny;else b.vy*=-.25;
+
+    b.life-=dt/16;
+
+    if(b.life<=0){
+      explode(b.x,b.y,3.2,6);
+      bombs.splice(i,1);
+    }
+  }
+
+  for(let i=rockets.length-1;i>=0;i--){
+    const r=rockets[i];
+    const nx=r.x+r.vx*dt/16;
+    const ny=r.y+r.vy*dt/16;
+    let hit=wall(nx,ny);
+
+    if(!hit){
+      r.x=nx;
+      r.y=ny;
+      hit=enemies.some(e=>Math.hypot(e.x-r.x,e.y-r.y)<.35);
+    }
+
+    r.life-=dt/16;
+
+    if(hit || r.life<=0){
+      explode(r.x,r.y,2.6,5);
+      rockets.splice(i,1);
+    }
+  }
+
+  for(let i=explosions.length-1;i>=0;i--){
+    explosions[i].life-=dt/16;
+    if(explosions[i].life<=0)explosions.splice(i,1);
+  }
+
+  for(const enemy of enemies){
+    if(level>=9 && enemy.type!=="boss"){
+      enemy.summon-=dt;
+
+      if(
+        enemy.summon<=0 &&
+        bossCooldown<=0 &&
+        !enemies.some(e=>e.type==="boss")
+      ){
+        summonBoss();
+        enemy.summon=10000;
+      }
+    }
+
+    const dx=player.x-enemy.x;
+    const dy=player.y-enemy.y;
+    const distance=Math.hypot(dx,dy);
+    const stats=enemyTypes[enemy.type];
+
+    enemy.flash=Math.max(0,enemy.flash-dt/25);
+    enemy.attack-=dt;
+
+    if(distance>1.05 && distance<9 && playing){
+      const mx=dx/distance*stats.speed*dt/16;
+      const my=dy/distance*stats.speed*dt/16;
+
+      if(!wall(enemy.x+mx,enemy.y))enemy.x+=mx;
+      if(!wall(enemy.x,enemy.y+my))enemy.y+=my;
+
+      if(Math.hypot(mx,my)>.001){
+        enemy.faceX=dx/distance;
+        enemy.faceY=dy/distance;
+      }
+    }
+
+    if(distance<1.05 && enemy.attack<=0){
+      damagePlayer(stats.damage);
+      enemy.attack=enemy.type==="crawler"?600:950;
+    }
+  }
+
+  for(let i=blood.length-1;i>=0;i--){
+    const p=blood[i];
+    p.x+=Math.cos(p.angle)*p.speed*dt/16;
+    p.y+=Math.sin(p.angle)*p.speed*dt/16;
+    p.life-=dt;
+
+    if(p.life<=0)blood.splice(i,1);
+  }
+
+  muzzle=Math.max(0,muzzle-dt/25);
+  hitFlash=Math.max(0,hitFlash-dt/25);
+  knifeTimer=Math.max(0,knifeTimer-dt/25);
+  laserTimer=Math.max(0,laserTimer-dt/25);
+  toastTimer-=dt;
+
+  if(toastTimer<=0)
+    document.querySelector("#toast").textContent="";
+
+  hud();
+}
+
+function drawEnemy(enemy,depth){
+  const dx=enemy.x-player.x;
+  const dy=enemy.y-player.y;
+  const distance=Math.hypot(dx,dy);
+  const angle=wrap(Math.atan2(dy,dx)-player.angle);
+
+  if(Math.abs(angle)>FOV*.65 || distance<.2)return;
+
+  const z=distance*Math.cos(angle);
+  const sx=W/2+Math.tan(angle)/Math.tan(FOV/2)*W/2;
+  const stats=enemyTypes[enemy.type];
+  const size=Math.min(130,H*.78/z)*stats.size;
+  const left=Math.round(sx-size*.29);
+  const top=Math.round(H/2-size*.48-(jumpHeight*7));
+  const sw=Math.round(size*.58);
+  const sh=Math.round(size*.95);
+  const col=Math.max(0,Math.min(W-1,Math.round(sx)));
+
+  if(z>depth[col])return;
+
+  ctx.save();
+  ctx.translate(left,top);
+  ctx.scale(sw/34,sh/56);
+
+  ctx.fillStyle="#0008";
+  ctx.fillRect(4,53,28,3);
+
+  ctx.fillStyle="#343d3a";
+  ctx.fillRect(8,41,7,12);
+  ctx.fillRect(20,42,7,11);
+
+  ctx.fillStyle=enemy.flash?"#fff0a8":stats.color;
+  ctx.fillRect(7,51,10,4);
+  ctx.fillRect(19,51,10,4);
+
+  ctx.fillStyle="#343d3a";
+  ctx.fillRect(6,23,22,20);
+
+  ctx.fillStyle=enemy.flash?"#fff0a8":stats.color;
+  ctx.fillRect(8,24,18,15);
+
+  ctx.fillStyle="#b65f43";
+  ctx.fillRect(5,27,4,11);
+  ctx.fillRect(25,27,4,11);
+
+  ctx.fillStyle="#343d3a";
+  ctx.fillRect(9,5,17,16);
+
+  ctx.fillStyle=enemy.flash?"#fff0a8":stats.color;
+  ctx.fillRect(11,7,13,11);
+
+  ctx.fillStyle=stats.eye;
+  ctx.fillRect(13,11,3,3);
+  ctx.fillRect(20,11,3,3);
+
+  if(enemy.type==="brute"){
+    ctx.fillStyle="#d27745";
+    ctx.fillRect(3,20,7,18);
+    ctx.fillRect(24,20,7,18);
+  }
+
+  if(enemy.type==="boss"){
+    ctx.fillStyle="#49372d";
+    ctx.fillRect(1,21,8,20);
+    ctx.fillRect(25,21,8,20);
+    ctx.fillStyle="#ffe064";
+    ctx.fillRect(14,14,7,3);
+  }
+
+  ctx.restore();
+
+  if(enemy.hp<enemy.maxHp){
+    ctx.fillStyle="#181818";
+    ctx.fillRect(sx-10,top-4,20,3);
+    ctx.fillStyle="#ef6048";
+    ctx.fillRect(sx-10,top-4,20*enemy.hp/enemy.maxHp,3);
+  }
+}
+
+function drawObject(obj,color,base,depth){
+  const dx=obj.x-player.x;
+  const dy=obj.y-player.y;
+  const distance=Math.hypot(dx,dy);
+  const angle=wrap(Math.atan2(dy,dx)-player.angle);
+
+  if(Math.abs(angle)>FOV/2)return;
+
+  const sx=W/2+Math.tan(angle)/Math.tan(FOV/2)*W/2;
+  const col=Math.max(0,Math.min(W-1,Math.round(sx)));
+
+  if(distance>depth[col])return;
+
+  const size=Math.max(2,Math.min(35,base/distance));
+
+  ctx.fillStyle="#171b1b";
+  ctx.fillRect(sx-size/2,H/2-size/2,size,size);
+
+  ctx.fillStyle=color;
+  ctx.fillRect(sx-size/3,H/2-size/3,size*2/3,size*2/3);
+}
+
+function render(now){
+  const dt=Math.min(40,now-(lastFrame||now));
+  lastFrame=now;
+  update(dt,now);
+
+  ctx.fillStyle="#202c32";
+  ctx.fillRect(0,0,W,H/2);
+  ctx.fillStyle="#655948";
+  ctx.fillRect(0,H/2,W,H/2);
+
+  const depth=new Array(W);
+
+  for(let x=0;x<W;x++){
+    const angle=player.angle+Math.atan(
+      (2*x/W-1)*Math.tan(FOV/2)
+    );
+    const d=ray(angle);
+    depth[x]=d;
+
+    const height=Math.min(H*1.4,H*.82/Math.max(.08,d));
+    const y=Math.floor((H-height)/2-jumpHeight*7);
+    const shade=Math.max(35,155-d*17);
+    const panel=Math.floor(x/14)%2;
+
+    ctx.fillStyle=panel
+      ? `rgb(${shade},${shade},${shade-12})`
+      : `rgb(${shade-10},${shade-8},${shade-18})`;
+
+    ctx.fillRect(x,y,1,height);
+
+    if(x%14===0){
+      ctx.fillStyle="#171b1b";
+      ctx.fillRect(x,y,1,height);
+    }
+
+    ctx.fillStyle="#c18a51";
+    ctx.fillRect(x,Math.floor(y+height*.22),1,Math.max(1,height*.025));
+  }
+
+  [...enemies]
+    .sort((a,b)=>
+      Math.hypot(b.x-player.x,b.y-player.y)-
+      Math.hypot(a.x-player.x,a.y-player.y)
+    )
+    .forEach(enemy=>drawEnemy(enemy,depth));
+
+  bombs.forEach(b=>drawObject(b,"#ef6048",55,depth));
+  rockets.forEach(r=>drawObject(r,"#ffe58a",65,depth));
+
+  for(const e of explosions){
+    const dx=e.x-player.x;
+    const dy=e.y-player.y;
+    const angle=wrap(Math.atan2(dy,dx)-player.angle);
+
+    if(Math.abs(angle)<FOV/2){
+      const sx=W/2+Math.tan(angle)/Math.tan(FOV/2)*W/2;
+      const size=Math.min(75,190/Math.hypot(dx,dy))*e.life/e.maxLife;
+
+      ctx.fillStyle="#ffe58a";
+      ctx.fillRect(sx-size/2,H/2-size/2,size,size);
+      ctx.fillStyle="#ef6048";
+      ctx.fillRect(sx-size/3,H/2-size/3,size*2/3,size*2/3);
+    }
+  }
+
+  for(const p of blood){
+    const dx=p.x-player.x;
+    const dy=p.y-player.y;
+    const angle=wrap(Math.atan2(dy,dx)-player.angle);
+
+    if(Math.abs(angle)>FOV/2)continue;
+
+    const distance=Math.hypot(dx,dy);
+    const sx=W/2+Math.tan(angle)/Math.tan(FOV/2)*W/2;
+    const size=Math.max(1,Math.min(5,8/distance));
+
+    ctx.fillStyle="#7f1d24";
+    ctx.fillRect(sx-size/2,H/2-size/2,size,size);
+  }
+
+  ctx.fillStyle=laserTimer?"#7df9ff":"#e9e2c6";
+  ctx.fillRect(W/2-5,H/2,4,1);
+  ctx.fillRect(W/2+2,H/2,4,1);
+  ctx.fillRect(W/2,H/2-5,1,4);
+  ctx.fillRect(W/2,H/2+2,1,4);
+
+  if(laserTimer){
+    ctx.fillStyle="#7df9ff";
+    ctx.fillRect(W/2-1,0,2,H);
+  }
+
+  const bob=jumpHeight*7;
+
+  ctx.fillStyle="#30383a";
+  ctx.fillRect(W/2-20,H-21-bob,40,24);
+
+  ctx.fillStyle=gunColor;
+  ctx.fillRect(W/2-13,H-15-bob,26,18);
+
+  ctx.fillStyle=muzzle?"#ffe58a":"#51433a";
+  ctx.fillRect(W/2-5,H-27-bob,10,15);
+
+  document.querySelector("#damage").style.borderWidth =
+    hitFlash?"8px":"0";
+
+  ctx.fillStyle="#0002";
+  for(let y=0;y<H;y+=3)ctx.fillRect(0,y,W,1);
+
+  animationFrame++;
+  requestAnimationFrame(render);
+}
+
+function spawnOneRobot(){
+  if(!gameStarted)return;
+
+  const point=spawns.reduce((far,current)=>{
+    const a=Math.hypot(current[0]-player.x,current[1]-player.y);
+    const b=Math.hypot(far[0]-player.x,far[1]-player.y);
+    return a>b?current:far;
+  });
+
+  addEnemy(point[0],point[1],"glitch");
+  toast("ONE ROBOT SPAWNED");
+}
+
+document.querySelector("#startButton").addEventListener("click",()=>{
+  const rawName=document.querySelector("#pilotName").value.trim();
+
+  playerName=rawName||"PILOT";
+  gunColor=document.querySelector("#gunColor").value;
+  godMode=rawName==="0";
+
+  if(godMode){
+    playerName="GOD";
+    level=9;
+    xp=0;
+    nextXP=360;
+    player.maxHp=9999;
+    player.hp=9999;
+    player.bombs=9999;
+    toast("GOD MODE: ALL POWERS UNLOCKED");
+  }
+
+  localStorage.setItem("tinshot-name",rawName||"PILOT");
+  localStorage.setItem("tinshot-color",gunColor);
+
+  gameStarted=true;
+  playing=true;
+  document.querySelector("#menu").style.display="none";
+  document.querySelector("#message").style.display="none";
+  document.querySelector("#status").textContent="IN ARENA";
+  hud();
+  canvas.requestPointerLock?.();
+});
+
+canvas.addEventListener("mousedown",event=>{
+  if(event.button!==0 || !gameStarted)return;
+
+  if(!playing)return;
+
+  firing=true;
+  if(weapon!==2)shoot(performance.now());
+});
+
+document.addEventListener("mouseup",()=>firing=false);
+
+document.addEventListener("mousemove",event=>{
+  if(document.pointerLockElement===canvas){
+    player.angle+=event.movementX*.003;
+  }
+});
+
+document.addEventListener("pointerlockchange",()=>{
+  document.querySelector("#status").textContent =
+    document.pointerLockElement===canvas
+      ?"IN ARENA":"CLICK TO ENTER";
+});
+
+document.addEventListener("keydown",event=>{
+  const key=event.key.toLowerCase();
+  keys[key]=true;
+
+  if(key===" " || key==="e")event.preventDefault();
+  if(event.repeat)return;
+
+  if(key===" ")jump();
+  if(key==="e")throwBomb();
+  if(key==="f")knife();
+  if(key==="9")spawnOneRobot();
+
+  if(key>="1" && key<="4"){
+    weapon=Number(key)-1;
+
+    if(!godMode && level<weapons[weapon].level){
+      toast(`${weapons[weapon].name} UNLOCKS AT LEVEL ${weapons[weapon].level}`);
+    }
+
+    hud();
+  }
+});
+
+document.addEventListener("keyup",event=>{
+  keys[event.key.toLowerCase()]=false;
+});
+
+document.querySelector("#pilotName").value=playerName;
+document.querySelector("#gunColor").value=gunColor;
+
+hud();
+requestAnimationFrame(render);
+})();
+</script>
+</body>
+</html>
