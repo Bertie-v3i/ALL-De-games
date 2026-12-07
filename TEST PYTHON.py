@@ -1,4 +1,5 @@
 import time
-print(hi)
+print("hi")
 time.sleep(1)
-print(hi)
+print("hi")
+print("TEST")
