@@ -11,12 +11,6 @@ Ask Bertie-v3i to be able to edit and become a contributor in the respondetory
 
 3. <img width="335" height="30" alt="image" src="https://github.com/user-attachments/assets/5e7a040a-6c23-4bb1-8a84-fdbcb8bfd88c" />
 
-# Contacts for main members:
-Email:tedtedted12125454@outlook.com
-Email:rkemp@fsmschool.com
-Email:wmanners@fsmschool.com
-Email:tkennedy@fsmschool.com
-Email:cdlamini@fsmschool.com
 
 List updated every 10 days
 
