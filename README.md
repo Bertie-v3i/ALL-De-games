@@ -15,9 +15,5 @@ Ask Bertie-v3i to be able to edit and become a contributor in the respondetory
 List updated every 10 days
 
 
-# 2nd contacts for owner:
- bbate@fsmschool.com
- betie.bate@icloud.com
- YT:Bertie-v3i
 
 
